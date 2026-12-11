@@ -51,6 +51,7 @@
       <option value="week" data-i18n="due-week">Nächste 7 Tage</option>
       <option value="none" data-i18n="due-none">Ohne Datum</option>
     </select>
+    <label class="due-checkbox"><input type="checkbox" id="filter-due-until-today"><span data-i18n="due-until-today">Heute oder älter</span></label>
     <button type="button" id="filter-clear" data-i18n="filter-clear" hidden>Löschen</button>
     <span id="filter-status" class="muted" aria-live="polite"></span>
     <span id="selection-status" class="muted" aria-live="polite"></span>
@@ -131,7 +132,10 @@
             <option value="high" data-i18n="prio-high">Hoch</option>
           </select>
         </label>
-        <label><span data-i18n="detail-due-label">Bis</span> <input name="due" type="date"></label>
+        <div class="field"><span data-i18n="detail-due-label">Bis</span>
+          <div class="due-row"><input name="due" type="text" inputmode="numeric" autocomplete="off" pattern="[0-3]\d\.[01]\d\.\d{4}" placeholder="DD.MM.YYYY"><button type="button" id="due-calendar" data-i18n-title="due-calendar-title" title="Kalender öffnen">📅</button></div>
+          <div id="due-picker" hidden></div>
+        </div>
       </div>
       <label><span data-i18n="detail-links-label">Verknüpfte Karten (ID oder Titel tippen zum Suchen)</span>
         <div id="link-picker">

@@ -59,14 +59,22 @@ h1 { margin: 0; font-size: 1.4rem; }
 button { font: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 6px; padding: 2px 8px; }
 button:disabled { opacity: .35; cursor: default; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#board-new { background: var(--accent); }
-#help { background: var(--help, var(--card)); }
+/* Colored buttons keep white text: green "+ Neu" and blue "?" stay readable
+   in light AND dark mode (dark theme inherits --accent/--help anyway). */
+#board-new { background: var(--accent); color: #fff; }
+#help { background: var(--help, var(--card)); color: #fff; }
 
 /* ---- Search & filters ---- */
 
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 50px; padding: 0 50px 14px; }
 .filters input, .filters select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
 .filters input { flex: 1; min-width: 160px; max-width: 320px; }
+/* "Today or older" filter checkbox: label + checkbox sit inline with the selects.
+   Overrides .filters input sizing (flex/min-width/min-height) which would inflate the box. */
+.filters label.due-checkbox { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem;
+  color: var(--text); user-select: none; cursor: pointer; }
+.filters label.due-checkbox input[type="checkbox"] { flex: 0 0 auto; width: 16px; height: 16px;
+  min-width: 0; min-height: 16px; accent-color: var(--accent); cursor: pointer; }
 .filters button { padding: 4px 10px; }
 .muted { color: var(--muted); font-size: .85rem; }
 mark { background: #ffe27a; color: #1d2130; border-radius: 2px; }
@@ -292,6 +300,36 @@ header, .filters { position: relative; z-index: 3; }
 
 /* Preview matches the textarea's minimum height (see #detail-form textarea). */
 #md-preview { min-height: 450px; }
+
+/* ---- Due-date calendar picker (opens below the due input) ---- */
+
+/* Anchor: the picker overlays relative to the .field block wrapping the due field. */
+#detail-form .field:has(> #due-picker) { position: relative; }
+/* Input and 📅 button share one row at equal height; flex-end stretches the button. */
+#detail-form .due-row { display: flex; gap: 6px; align-items: stretch; }
+#detail-form .due-row input { flex: 1; min-width: 0; }
+#detail-form .due-row #due-calendar { padding: 0 10px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+#due-picker { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20;
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 6px 18px var(--shadow); padding: 10px; width: 250px; }
+#due-picker .dp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+#due-picker .dp-head select, #due-picker .dp-head input { font: inherit; color: var(--text);
+  background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+#due-picker .dp-head input { width: 56px; }
+#due-picker .dp-nav { cursor: pointer; border: none; background: none; font-size: 1rem; padding: 2px 8px; color: var(--text); }
+#due-picker table { border-collapse: collapse; width: 100%; }
+#due-picker th, #due-picker td { text-align: center; padding: 3px 0; font-size: .82rem; }
+#due-picker th { color: var(--muted); font-weight: 400; }
+#due-picker th.dp-bold { font-weight: 700; color: var(--text); }   /* Mon–Fri: bold, near-black */
+#due-picker .dp-sun { color: var(--danger); }         /* Sundays (header + cells) */
+#due-picker td button { width: 100%; height: 26px; padding: 0; border: 1px solid transparent;
+  background: none; color: inherit; border-radius: 4px; cursor: pointer; font: inherit; }
+#due-picker td button:hover { background: var(--panel); }
+#due-picker td.dp-today button { border-color: var(--accent); }
+#due-picker td.dp-selected button { background: var(--accent); color: #fff; }
+#due-picker td.dp-empty { cursor: default; }
+#due-picker .dp-foot { display: flex; justify-content: space-between; margin-top: 8px; gap: 6px; }
+#due-picker .dp-foot button { flex: 1; padding: 4px 0; }
 /* Ghosted toolbar keeps its layout space in render mode, so switching
    between render and edit never changes the block's total height. */
 #md-toolbar.ghosted { visibility: hidden; pointer-events: none; }

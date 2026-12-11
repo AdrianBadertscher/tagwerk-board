@@ -26,13 +26,13 @@ Jeśli pracujesz sam — jako programista, pisarz, badacz, planista — nie potr
 ## Funkcje
 
 - **Wiele tablic** — twórz, zmieniaj nazwy i usuwaj tablice; organizuj według projektów lub prowadź tablicę archiwum
-- **Bogate karty** — tytuł, opis w Markdown z podglądem na żywo, termin wykonania (z dniem tygodnia), tagi i pole „Dotyczy"
+- **Bogate karty** — tytuł, opis w Markdown z podglądem na żywo, termin wykonania z dniem tygodnia (wpis w formacie DD.MM.RRRR albo wygodnie z wbudowanego kalendarza z tygodniem zaczynającym się od niedzieli, czerwonymi niedzielami i pogrubionymi dniami roboczymi), tagi i pole „Dotyczy"
 - **Priorytety z kodem kolorów** — każda karta ma priorytet wysoki / średni / niski, widoczny jako kolorowa linia wzdłuż krawędzi karty: zielony dla niskiego, bursztynowy dla średniego, czerwony dla wysokiego. Przejrzyj kolumnę i od razu zobacz, co zasługuje na uwagę w pierwszej kolejności — i wróć dokładnie tam, gdzie skończyłeś tygodnie później
 - **Śledząca historia każdej karty** — każda karta prowadzi własny dziennik zmian: co się zmieniło, kiedy i z czego na co — edycje tytułów, zmiany priorytetów, przesunięcia terminów, aktualizacje tagów i przejścia między kolumnami („Przeniesiono: Doing → Done"). Dziennik znajduje się w widoku szczegółów karty, najnowsze wpisy na początku, ograniczony do ostatnich 30 pozycji
 - **Wybór wielokrotny** — zaznacz checkboxy kilku kart naraz, a potem przenieś całą partię na inną tablicę przez „Przenieś do tablicy" (np. do archiwum albo na dedykowaną tablicę projektu). Świeże identyfikatory po przybyciu zapobiegają kolizjom; drag & drop działa nawet wtedy, gdy filtry ukrywają karty
 - **Widoczne połączenia** — powiązane karty łączą animowane nici („liny") rozciągnięte przez tablicę; po najechaniu na kartę jej liny świecą, a pozostałe gasną
 - **Kolumna On Hold** — celowy pas postoju dla zablokowanych zadań, obok To Do, Doing i Done
-- **Potężne filtrowanie i wyszukiwanie** — filtruj po tagu, dotyczy, priorytecie i terminie (zaległe, na dziś, następne 7 dni, bez daty); natychmiastowe wyszukiwanie w tytułach i opisach z podświetleniem trafień. Zaległe karty dostają czerwone, terminowe na dziś pomarańczowe podświetlenie — tablica ostrzega Cię, zanim zdążysz przeczytać
+- **Potężne filtrowanie i wyszukiwanie** — filtruj po tagu, dotyczy, priorytecie i terminie (zaległe, na dziś, następne 7 dni, bez daty, plus pole wyboru „dziś lub wcześniej”); każdy aktywny filtr daty ukrywa też kolumnę Done, żeby zakończona praca nie przeszkadzała. Natychmiastowe wyszukiwanie w tytułach i opisach z podświetleniem trafień. Przy otwarciu tablicy karty zaparkowane w On Hold lub To Do, których termin nadszedł, przechodzą automatycznie do Doing i dostają nowy termin na dziś. Zaległe karty dostają czerwone, terminowe na dziś pomarańczowe podświetlenie — tablica ostrzega Cię, zanim zdążysz przeczytać
 - **Powiązania dwukierunkowe** — łącz karty ze sobą; oba końce pozostają automatycznie zsynchronizowane
 - **Cofnij / ponów** — Ctrl+Z / Ctrl+Y (lub Ctrl+Shift+Z), w zakresie sesji na tablicę
 - **Limity WIP** — konfigurowalne dla każdej kolumny, z ostrzeżeniami wizualnymi po przekroczeniu

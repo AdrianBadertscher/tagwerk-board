@@ -117,6 +117,16 @@ function switchBoard(id) {
   selected.clear();
 }
 
+// Auto-promotion sweep: on opening (or switching to) a board, every waiting/todo
+// card whose due date is today or older moves to Doing with due reset to today.
+// Deliberately run through update() AFTER history init, so the whole sweep is a
+// single entry in the undo history — one Ctrl+Z reverts it if the automatism
+// was overly eager. No-op (state unchanged, nothing pushed) when no card qualifies.
+function autoPromote() {
+  const revived = Board.reviveDueCards(state, Board.isoDate(new Date()));
+  if (revived !== state) update(revived);
+}
+
 const boardEl = document.getElementById('board');
 
 // ---- Rendering ----
@@ -134,6 +144,13 @@ function render() {
   else if (filter.due === 'today') filterDates = { from: today, to: today };
   else if (filter.due === 'week') filterDates = { from: today, to: Board.isoDate(new Date(Date.now() + 6 * DAY)) };
   else if (filter.due === 'none') filterDates = { none: true };
+  // Extra checkbox: show cards with a due date of today or earlier.
+  if (filter.dueUntilToday) filterDates = filterDates ? { ...filterDates, to: today } : { to: today };
+  // Any active due-date filter also hides the cards of the last ("Done") column:
+  // finished work is irrelevant when hunting overdue/today/undated items
+  // (mirrors Board.isOverdue, which likewise ignores the done column).
+  const hideDone = !!(filter.due || filter.dueUntilToday);
+  const doneColIdx = state.columns.length - 1;
   const filtering = isFiltering();
   let shown = 0;
   boardEl.innerHTML = '';
@@ -160,6 +177,7 @@ function render() {
     list.className = 'cards';
     list.dataset.col = col.id;
     col.cardIds.forEach(id => {
+      if (hideDone && colIdx === doneColIdx) return;  // skip the whole "Done" column
       const m = Board.matchCard(state.cards[id], filter, filterDates);
       if (!m) return;
       shown++;
@@ -211,6 +229,24 @@ function fmtDue(iso) {
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   return weekdayShort(d) + ', ' + dd + '.' + mm + '.' + d.getFullYear();
+}
+
+// Inverse of fmtDue for the detail form: ISO (YYYY-MM-DD) → display format DD.MM.YYYY.
+function fmtDueForm(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return '';
+  return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4);
+}
+
+// Parse the detail form's due input: accepts DD.MM.YYYY (primary) or a plain
+// ISO string YYYY-MM-DD (typed or autofilled). Returns '' when unparseable,
+// so updateCard()'s regex guard converts it to "no date" — same safety net as before.
+function parseDueForm(raw) {
+  const s = String(raw || '').trim();
+  let m = s.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (m) return m[3] + '-' + m[2] + '-' + m[1];
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return s;
+  return '';
 }
 
 // Timestamp for change-log entries: "14.11.2026 20:45".
@@ -378,12 +414,13 @@ function boardName() {
   return meta.boards.find(b => b.id === meta.activeId).name;
 }
 
-boardSelect.addEventListener('change', () => switchBoard(boardSelect.value));
+boardSelect.addEventListener('change', () => { switchBoard(boardSelect.value); autoPromote(); });
 document.getElementById('board-new').addEventListener('click', () => {
   const name = prompt(t('prompt-new-board'), t('prompt-default-new-board', meta.nextId));
   if (name === null) return;
   setMeta(Board.addBoard(meta, name));
   switchBoard(meta.activeId);
+  autoPromote();
 });
 document.getElementById('board-rename').addEventListener('click', () => {
   const name = prompt(t('prompt-rename-board'), boardName());
@@ -397,6 +434,7 @@ document.getElementById('board-delete').addEventListener('click', () => {
   setMeta(Board.removeBoard(meta, id));
   remove(boardKey(id));
   switchBoard(meta.activeId);
+  autoPromote();
 });
 
 undoBtn.addEventListener('click', () => setHistory(History_.undo(history)));
@@ -511,10 +549,11 @@ const prioEl = document.getElementById('filter-prio');
 const filterClear = document.getElementById('filter-clear');
 const filterStatus = document.getElementById('filter-status');
 const dueEl = document.getElementById('filter-due');
-let filter = { query: '', tag: '', affects: '', priority: '', due: '' };
+const dueUntilTodayEl = document.getElementById('filter-due-until-today');
+let filter = { query: '', tag: '', affects: '', priority: '', due: '', dueUntilToday: false };
 
 function isFiltering() {
-  return !!(filter.query.trim() || filter.tag || filter.affects || filter.priority || filter.due);
+  return !!(filter.query.trim() || filter.tag || filter.affects || filter.priority || filter.due || filter.dueUntilToday);
 }
 
 function renderFilterOptions() {
@@ -542,13 +581,15 @@ tagEl.addEventListener('change', () => setFilter({ tag: tagEl.value }));
 affectEl.addEventListener('change', () => setFilter({ affects: affectEl.value }));
 prioEl.addEventListener('change', () => setFilter({ priority: prioEl.value }));
 dueEl.addEventListener('change', () => setFilter({ due: dueEl.value }));
+dueUntilTodayEl.addEventListener('change', () => setFilter({ dueUntilToday: dueUntilTodayEl.checked }));
 filterClear.addEventListener('click', () => {
   searchEl.value = '';
   tagEl.value = '';
   prioEl.value = '';
   dueEl.value = '';
   affectEl.value = '';
-  setFilter({ query: '', tag: '', affects: '', priority: '', due: '' });
+  dueUntilTodayEl.checked = false;
+  setFilter({ query: '', tag: '', affects: '', priority: '', due: '', dueUntilToday: false });
 });
 
 // ---- Import / export ----
@@ -631,6 +672,7 @@ importFile.addEventListener('change', async () => {
     if (!ok.length) { alert(t('alert-no-valid-boards')); return; }
     alert(t('alert-imported', [ok.length, failed.length ? t('alert-import-skipped', failed.length) : '']));
     switchBoard(ok[ok.length - 1]);
+    autoPromote();
     return;
   }
 
@@ -638,6 +680,7 @@ importFile.addEventListener('change', async () => {
   const id = importOneBoard(parsed);
   if (!id) { alert(t('alert-not-a-board')); return; }
   switchBoard(id);
+  autoPromote();
 });
 
 // ---- Single-key shortcuts help ----
@@ -870,6 +913,113 @@ const form = document.getElementById('detail-form');
 const previewEl = document.getElementById('md-preview');
 const descArea = form.elements.description;
 const logListEl = document.getElementById('detail-log');
+
+// ---- Due-date calendar picker (opens below the due input) ----
+
+const dueInput = form.elements.due;
+const duePickerEl = document.getElementById('due-picker');
+const dueCalendarBtn = document.getElementById('due-calendar');
+// Month shown by the picker; {y, m} with m 0-based. Starts at the card's due
+// date if it has one, otherwise at the current month.
+let dpView = null;
+
+function dpParse() {
+  // Current field value → ISO, or today when empty/unparseable.
+  const iso = parseDueForm(dueInput.value);
+  return iso || Board.isoDate(new Date());
+}
+
+function dpRender() {
+  // Header: ‹ month-name year ›; localized month name and weekday headers via Intl.
+  const loc = (I18n_.getLang() || 'de');
+  const MN = new Intl.DateTimeFormat(loc, { month: 'long' });
+  const WD = new Intl.DateTimeFormat(loc, { weekday: 'short' });
+  const first = new Date(dpView.y, dpView.m, 1);
+  const today = Board.isoDate(new Date());
+  const selected = parseDueForm(dueInput.value);
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  // Weekday headers SUNDAY-first: 2018-04-29 was a Sunday, so Apr 29 .. May 5 = So..Sa.
+  // Sunday gets dp-sun (red), Monday–Friday get dp-bold.
+  for (let i = 0; i < 7; i++) {
+    const th = document.createElement('th');
+    th.textContent = WD.format(new Date(2018, 3, 29 + i));
+    if (i === 0) th.className = 'dp-sun';
+    else if (i <= 5) th.className = 'dp-bold';
+    head.appendChild(th);
+  }
+  table.appendChild(head);
+  // Leading empties: Sunday-based grid (week starts on Sunday).
+  let lead = first.getDay();
+  let day = 1 - lead;
+  for (let r = 0; r < 6; r++) {
+    const tr = document.createElement('tr');
+    let any = false;
+    for (let c = 0; c < 7; c++, day++) {
+      const d = new Date(dpView.y, dpView.m, day);
+      const inMonth = d.getMonth() === dpView.m;
+      const iso = Board.isoDate(d);
+      const td = document.createElement('td');
+      if (!inMonth) { td.className = 'dp-empty'; td.textContent = ''; tr.appendChild(td); continue; }
+      any = true;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = d.getDate();
+      if (c === 0) td.classList.add('dp-sun');                       // red Sundays
+      if (iso === today) td.classList.add('dp-today');
+      if (selected && iso === selected) td.classList.add('dp-selected');
+      btn.addEventListener('click', () => {
+        dueInput.value = fmtDueForm(iso);
+        dpView = { y: d.getFullYear(), m: d.getMonth() };
+        duePickerEl.hidden = true;
+      });
+      td.appendChild(btn);
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+    if (!any) table.removeChild(table.lastChild);
+  }
+  // Head row: nav buttons + month name + clickable year input
+  const headEl = document.createElement('div');
+  headEl.className = 'dp-head';
+  const prev = document.createElement('button'); prev.type = 'button'; prev.className = 'dp-nav'; prev.textContent = '‹';
+  const next = document.createElement('button'); next.type = 'button'; next.className = 'dp-nav'; next.textContent = '›';
+  prev.addEventListener('click', () => { const m = (dpView.m + 11) % 12; const y = m === 11 ? dpView.y - 1 : dpView.y; dpView = { y, m }; dpRender(); });
+  next.addEventListener('click', () => { const m = (dpView.m + 1) % 12; const y = m === 0 ? dpView.y + 1 : dpView.y; dpView = { y, m }; dpRender(); });
+  const nameEl = document.createElement('span');
+  nameEl.textContent = MN.format(first) + ' ' + dpView.y;
+  headEl.append(prev, nameEl, next);
+  // Foot: quick buttons "today" + "clear"
+  const footEl = document.createElement('div');
+  footEl.className = 'dp-foot';
+  const todayBtn = document.createElement('button'); todayBtn.type = 'button'; todayBtn.textContent = t('due-picker-today');
+  const clearBtn = document.createElement('button'); clearBtn.type = 'button'; clearBtn.textContent = t('due-picker-clear');
+  todayBtn.addEventListener('click', () => {
+    const now = new Date();
+    dueInput.value = fmtDueForm(Board.isoDate(now));
+    dpView = { y: now.getFullYear(), m: now.getMonth() };
+    duePickerEl.hidden = true;
+  });
+  clearBtn.addEventListener('click', () => { dueInput.value = ''; duePickerEl.hidden = true; });
+  footEl.append(todayBtn, clearBtn);
+  // Assemble: replace inner content wholesale (safe: no listeners to leak)
+  duePickerEl.innerHTML = '';
+  duePickerEl.append(headEl, table, footEl);
+}
+
+function dpOpen() {
+  const base = dpParse();
+  dpView = { y: +base.slice(0, 4), m: +base.slice(5, 7) - 1 };
+  dpRender();
+  duePickerEl.hidden = false;
+}
+
+dueCalendarBtn.addEventListener('click', e => {
+  e.preventDefault();
+  if (duePickerEl.hidden) dpOpen(); else duePickerEl.hidden = true;
+});
+// Typing closes the picker: the field is the single source of truth.
+dueInput.addEventListener('input', () => { duePickerEl.hidden = true; });
 const mdToolbar = document.getElementById('md-toolbar');
 const mdTools = document.getElementById('md-tools');
 const mdCopy = document.getElementById('md-copy')
@@ -1102,7 +1252,7 @@ function openDetail(id) {
   descArea.value = card.description || '';
   refreshPreview();                             // render NOW: the preview must never open empty
   form.elements.priority.value = card.priority || 'none';
-  form.elements.due.value = card.due || '';
+  form.elements.due.value = fmtDueForm(card.due || '');
   form.elements.tags.value = (card.tags || []).join(', ');
   form.elements.affects.value = (card.affects || []).join(', ');
   document.getElementById('detail-id').textContent = '[' + card.id + ']';
@@ -1320,12 +1470,15 @@ document.getElementById('detail-delete').addEventListener('click', () => {
 // (Native Escape still closes the dialog; that is documented in the shortcuts
 // help and intentionally kept.)
 
-dialog.addEventListener('close', () => { editingId = null; setDetailParam(null); });
+dialog.addEventListener('close', () => { editingId = null; setDetailParam(null); duePickerEl.hidden = true; });
 
 // ---- Startup: translate the static markup, then render the board ----
 applyI18n();
 renderLangSelect();
 render();
+
+// Auto-promote stale cards on first open (single undoable sweep, see autoPromote).
+autoPromote();
 
 // ---- Deep-link startup: open the linked card after the initial render ----
 (function openFromLink() {

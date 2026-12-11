@@ -26,13 +26,13 @@ If you work alone — a developer, writer, researcher, planner — you don't nee
 ## Features
 
 - **Multiple boards** — create, rename, and delete boards; organize by project or keep an archive board
-- **Rich cards** — title, Markdown-rendered description with live preview, due date (with weekday display), tags, and an "Affects" field
+- **Rich cards** — title, Markdown-rendered description with live preview, due date with weekday display (entered in DD.MM.YYYY, or picked from the built-in calendar with a Sunday-first week, red Sundays and bold weekdays), tags, and an "Affects" field
 - **Priorities with color codes** — every card carries a high / medium / low priority, rendered as a colored stripe along the card's edge: green for low, amber for medium, red for high. Scan a column and see instantly what deserves your attention first — and pick up exactly where you left off weeks later
 - **Traceable per-card history** — every card keeps its own change log: what was changed, when, and from what to what — title edits, priority changes, due date moves, tag updates, and column transitions ("Moved: Doing → Done"). The log lives in the card's detail view, newest first, capped at the last 30 entries
 - **Multi-select** — tick the checkboxes on several cards at once, then push the whole batch to another board with "Move to board" (e.g. your archive, or a dedicated project board). Fresh IDs on arrival prevent collisions; drag & drop keeps working even while filters hide cards
 - **Visible connections** — linked cards are joined by animated threads ("ropes") drawn across the board; hovering a card makes its ropes glow while the others fade
 - **On Hold column** — a deliberate parking lane for blocked work, alongside To Do, Doing, and Done
-- **Powerful filtering & search** — filter by tag, affects, priority, and due date (overdue, due today, next 7 days, no date); instant search over titles and descriptions with highlighted matches. Overdue cards get a red, due-today cards an orange highlight — the board warns you before you even read it
+- **Powerful filtering & search** — filter by tag, affects, priority, and due date (overdue, due today, next 7 days, no date, plus a "today or older" checkbox); any active date filter also hides the Done column so finished work stays out of sight. Instant search over titles and descriptions with highlighted matches. On opening a board, cards parked in On Hold or To Do whose date has arrived move to Doing automatically and are re-dated to today. Overdue cards get a red, due-today cards an orange highlight — the board warns you before you even read it
 - **Bidirectional links** — link cards to each other; both ends stay in sync automatically
 - **Undo / redo** — Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z), session-scoped per board
 - **WIP limits** — configurable per column, with visual warnings when exceeded

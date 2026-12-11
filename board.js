@@ -194,6 +194,39 @@
     return card.due < today && !done.cardIds.includes(cardId);
   }
 
+  // Auto-promote on board open: every card parked in "waiting" or "todo" whose due
+  // date is today or older moves to the end of "doing" and its due date is reset to
+  // today. Pure function; returns `state` untouched when no card qualifies.
+  // Each promoted card gets one changelog entry per effect (move + due reset),
+  // so the card log stays truthful and one Ctrl+Z reverts the whole sweep.
+  function reviveDueCards(state, today = isoDate(new Date())) {
+    const doingIdx = state.columns.findIndex(c => c.id === 'doing');
+    if (doingIdx < 0) return state;
+    const movingIds = [];
+    state.columns.forEach((col, i) => {
+      if (i === doingIdx) return;
+      if (col.id !== 'waiting' && col.id !== 'todo') return;
+      col.cardIds.forEach(id => {
+        const card = state.cards[id];
+        if (card && card.due && card.due <= today) movingIds.push(id);
+      });
+    });
+    if (!movingIds.length) return state;
+    const cards = { ...state.cards };
+    const columns = state.columns.map(c => ({ ...c, cardIds: [...c.cardIds] }));
+    movingIds.forEach(id => {
+      const fromTitle = state.columns[state.columns.findIndex(c => c.cardIds.includes(id))].title;
+      addLog(cards, id, 'Auto-moved to Doing (due date reached): ' + fromTitle + ' → Doing');
+      if (cards[id].due !== today) {
+        addLog(cards, id, 'Due date: ' + cards[id].due + ' → ' + today);
+        cards[id] = { ...cards[id], due: today };
+      }
+      columns.forEach(c => { c.cardIds = c.cardIds.filter(x => x !== id); });
+      columns[doingIdx].cardIds.push(id);
+    });
+    return { ...state, cards, columns };
+  }
+
   function deleteCard(state, cardId) {
     const cards = { ...state.cards };
     delete cards[cardId];
@@ -461,6 +494,7 @@
     COLUMNS, PRIORITIES, LOG_LIMIT,
     createBoard, addCard, shiftCard, moveCard, updateCard, parseTags,
     isoDate, isOverdue, deleteCard, findColumnIndex, isValid,
+    reviveDueCards,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Board = api;
