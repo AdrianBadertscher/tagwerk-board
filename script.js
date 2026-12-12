@@ -90,7 +90,12 @@ let history = History_.create(loadBoard(meta.activeId));
 let state = history.present;
 
 // Every edit goes through here so it lands in the undo history.
+// normalizeColumnOrder keeps the REAL cardIds arrays canonically sorted
+// (dated first, oldest on top, manual order within equal dates), so the
+// drag & drop indexes computed from the sorted display always match the
+// data model. Idempotent: returns the same object when already canonical.
 function update(next) {
+  next = Board.normalizeColumnOrder(next);
   if (next === state) return;
   setHistory(History_.push(history, next));
 }
@@ -176,7 +181,19 @@ function render() {
     const list = document.createElement('ul');
     list.className = 'cards';
     list.dataset.col = col.id;
-    col.cardIds.forEach(id => {
+    // Display sort: cards WITH a due date first (oldest on top), undated cards
+    // keep their manual order beneath them. Stable sort preserves manual
+    // ordering within both groups; drag & drop still rewrites the real
+    // cardIds array, so position edits remain meaningful for undated cards.
+    const visibleIds = [...col.cardIds].sort((a, b) => {
+      const da = state.cards[a] ? state.cards[a].due || '' : '';
+      const db = state.cards[b] ? state.cards[b].due || '' : '';
+      if (da && db) return da < db ? -1 : da > db ? 1 : 0;   // both dated: oldest first
+      if (da && !db) return -1;                              // dated before undated
+      if (!da && db) return 1;
+      return 0;                                              // both undated: manual order
+    });
+    visibleIds.forEach(id => {
       if (hideDone && colIdx === doneColIdx) return;  // skip the whole "Done" column
       const m = Board.matchCard(state.cards[id], filter, filterDates);
       if (!m) return;
@@ -538,6 +555,25 @@ moveBtn.addEventListener('click', () => {
   state = res.source;
   selected.clear();
   render();
+});
+
+// ---- Theme toggle (manual light/dark override, persisted) ----
+// data-theme on <html> wins over prefers-color-scheme; absence = follow the system.
+const THEME_KEY = 'tagwerk-theme';
+
+function applyTheme(pref) {
+  if (pref === 'dark' || pref === 'light') document.documentElement.dataset.theme = pref;
+  else delete document.documentElement.dataset.theme;
+}
+
+applyTheme(read(THEME_KEY));
+
+document.getElementById('theme-toggle').addEventListener('click', () => {
+  const cur = document.documentElement.dataset.theme ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  write(THEME_KEY, next);
 });
 
 // ---- Search & filters (session-only, not part of undo history) ----
@@ -1447,7 +1483,7 @@ form.addEventListener('submit', e => {
       title: form.elements.title.value,
       description: descArea.value,
       priority: form.elements.priority.value,
-      due: form.elements.due.value,
+      due: parseDueForm(form.elements.due.value),   // form shows DD.MM.YYYY, model stores ISO
       tags: form.elements.tags.value,
       affects: form.elements.affects.value,
     });

@@ -27,12 +27,12 @@ Wer allein arbeitet — als Entwickler, Autor, Forscher, Planer — braucht kein
 
 - **Mehrere Boards** — Boards erstellen, umbenennen und löschen; nach Projekten organisieren oder ein Archiv-Board führen
 - **Vielseitige Karten** — Titel, Markdown-formatierte Beschreibung mit Live-Vorschau, Fälligkeitsdatum mit Wochentagsanzeige (Eingabe im Format TT.MM.JJJJ oder bequem über den integrierten Kalender mit sonntags beginnender Woche, roten Sonntagen und fetten Werktagen), Tags und ein Feld „Betrifft"
-- **Prioritäten mit Farbcodes** — jede Karte trägt eine Priorität hoch / mittel / tief, dargestellt als farbiger Streifen am Kartenrand: grün für tief, orange für mittel, rot für hoch. Eine Spalte scannen und sofort erkennen, was zuerst Aufmerksamkeit verdient — und Wochen später exakt dort weitermachen, wo du aufgehört hast
+- **Prioritäten mit Farbcodes** — jede Karte trägt eine Priorität hoch / mittel / tief, dargestellt als farbiger Streifen innerhalb der Karte am linken Rand (grün für tief, orange für mittel, rot für hoch) — stets sichtbar, unabhängig vom Datumstatus. Eine Spalte scannen und sofort erkennen, was zuerst Aufmerksamkeit verdient — und Wochen später exakt dort weitermachen, wo du aufgehört hast
 - **Nachvollziehbare Historie pro Karte** — jede Karte führt ihr eigenes Änderungsprotokoll: was geändert wurde, wann, und von was auf was — Titelbearbeitungen, Prioritätswechsel, verschobene Fälligkeitsdaten, Tag-Updates und Spaltenwechsel („Verschoben: Doing → Done"). Das Protokoll liegt in der Detailansicht der Karte, neueste Einträge zuerst, begrenzt auf die letzten 30 Einträge
 - **Mehrfachauswahl** — mehrere Karten per Checkbox ankreuzen und das ganze Paket mit „Zu Board schieben" auf ein anderes Board verschieben (z. B. dein Archiv oder ein dediziertes Projekt-Board). Frische IDs beim Eingang verhindern Kollisionen; Drag & Drop funktioniert auch, während Filter Karten ausblenden
 - **Sichtbare Verbindungen** — verknüpfte Karten werden durch animierte Fäden („Tampen") über das Board miteinander verbunden; beim Überfahren mit der Maus leuchten die Tampen einer Karte auf, während die anderen verblassen
 - **On-Hold-Spalte** — eine bewusste Parkspur für blockierte Arbeit, neben To Do, Doing und Done
-- **Mächtiges Filtern & Suchen** — filtere nach Tag, Betrifft, Priorität und Fälligkeitsdatum (überfällig, heute fällig, nächste 7 Tage, ohne Datum, plus Checkbox „heute oder älter“); jeder aktive Datumsfilter blendet zugleich die Done-Spalte aus, damit Erledigtes nicht im Weg steht. Sofortsuche über Titel und Beschreibungen mit hervorgehobenen Treffern. Beim Öffnen des Boards wandern Karten aus On Hold und To Do, deren Datum erreicht ist, automatisch nach Doing und werden auf heute umdatiert. Überfällige Karten bekommen einen roten, heute fällige einen orangen Rahmen — das Board warnt dich, bevor du überhaupt liest
+- **Mächtiges Filtern & Suchen** — filtere nach Tag, Betrifft, Priorität und Fälligkeitsdatum (überfällig, heute fällig, nächste 7 Tage, ohne Datum, plus Checkbox „heute oder älter“); jeder aktive Datumsfilter blendet zugleich die Done-Spalte aus, damit Erledigtes nicht im Weg steht. Sofortsuche über Titel und Beschreibungen mit hervorgehobenen Treffern. Beim Öffnen des Boards wird jede aktive Karte, deren Datum erreicht ist, auf heute umdatiert — geparkte Karten wandern automatisch nach Doing, überfällige Doing-Karten werden an Ort und Stelle neu datiert. Überfällige Karten bekommen einen dicken roten Rahmen um die ganze Karte, heute fällige einen orangen — das Board warnt dich, bevor du überhaupt liest
 - **Bidirektionale Links** — Karten miteinander verknüpfen; beide Enden bleiben automatisch synchron
 - **Undo / Redo** — Ctrl+Z / Ctrl+Y (oder Ctrl+Shift+Z), sitzungsbezogen pro Board
 - **WIP-Limits** — pro Spalte konfigurierbar, mit visueller Warnung bei Überschreitung
@@ -40,7 +40,9 @@ Wer allein arbeitet — als Entwickler, Autor, Forscher, Planer — braucht kein
 - **Tastaturkürzel überall** — / für Suche, n für neue Aufgabe, s für Statistik, ? für Hilfe, Ctrl+S für Export
 - **Deep Links** — ein URL-Fragment wie index.html?detail-id=c42 öffnet direkt eine bestimmte Karte
 - **Drag & Drop** — flüssiges Ziehen von Karten zwischen und innerhalb von Spalten, mit Drop-Indikator; Pfeil-Buttons sind eine touchfreundliche Alternative
-- **Hell- & Dunkelmodus** — folgt automatisch deiner Systemeinstellung
+- **Datumsbasierte Spaltensortierung** — Karten mit Datum stehen zuoberst in jeder Spalte, älteste zuerst; datenlose Karten folgen in ihrer manuellen Reihenfolge, und Karten mit gleichem Datum behalten ihre manuelle Zugreihenfolge
+- **Hell- & Dunkelmodus** — folgt automatisch deiner Systemeinstellung und lässt sich jederzeit über den Toolbar-Button umschalten (Wahl wird gespeichert); Karten in On Hold und Done sind abgedunkelt, um visuell zurückzutreten — hellgrau im hellen, dunkler im dunklen Modus
+- **Kantiges Design** — bewusst keine abgerundeten Ecken: Spalten, Karten, Eingabefelder und Buttons sind durchgehend scharfkantig
 
 ## Export & Import
 

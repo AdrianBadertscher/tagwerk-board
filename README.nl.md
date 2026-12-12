@@ -27,12 +27,12 @@ Als je alleen werkt — als ontwikkelaar, schrijver, onderzoeker of planner — 
 
 - **Meerdere borden** — maak, hernoem en verwijder borden; organiseer per project of houd een archiefboard aan
 - **Rijke kaarten** — titel, beschrijving in Markdown met live voorbeeld, vervaldatum met weekdag (invoer in formaat DD.MM.JJJJ, of via de ingebouwde kalender met week die op zondag begint, rode zondagen en vette werkdagen), tags en een veld «Betreft»
-- **Prioriteiten met kleurcodes** — elke kaart draagt een prioriteit hoog / middel / laag, weergegeven als gekleurde strook langs de rand van de kaart: groen voor laag, amber voor middel, rood voor hoog. Scan een kolom en zie in één oogopslag wat eerst aandacht verdient — en pak weken later precies daar weer op waar je was gebleven
+- **Prioriteiten met kleurcodes** — elke kaart draagt een prioriteit hoog / middel / laag, weergegeven als gekleurde strook binnenin de kaart aan de linkerrand (groen voor laag, amber voor middel, rood voor hoog) — altijd zichtbaar, onafhankelijk van de datumstatus. Scan een kolom en zie in één oogopslag wat eerst aandacht verdient — en pak weken later precies daar weer op waar je was gebleven
 - **Traceerbare geschiedenis per kaart** — elke kaart houdt zijn eigen wijzigingslog bij: wat er veranderde, wanneer, en van wat naar wat — titelbewerkingen, prioriteitswijzigingen, vervaldatum-verschuivingen, tag-updates en kolomovergangen («Verplaatst: Doing → Done»). De log staat in de detailweergave van de kaart, nieuwste eerst, met een limiet van de laatste 30 regels
 - **Meervoudige selectie** — vink de selectievakjes van meerdere kaarten tegelijk aan en verschuif de hele batch naar een ander bord met «Naar board verschuiven» (bijv. je archief of een toegewijd projectbord). Verse ID's bij aankomst voorkomen botsingen; drag & drop blijft werken ook als filters kaarten verbergen
 - **Zichtbare verbindingen** — gekoppelde kaarten worden verbonden door geanimeerde draden («touwen») over het bord; bij het aanwijzen van een kaart gloeien zijn touwen terwijl de andere vervagen
 - **On Hold-kolom** — een bewuste parkeerstrook voor geblokkeerd werk, naast To Do, Doing en Done
-- **Krachtig filteren en zoeken** — filter op tag, betreft, prioriteit en vervaldatum (achterstallig, vandaag vervallen, komende 7 dagen, zonder datum, plus het selectievakje «vandaag of eerder»); elke actieve datumfilter verbergt ook de Done-kolom, zodat afgerond werk niet in de weg staat. Direct zoeken in titels en beschrijvingen met gemarkeerde treffers. Bij het openen van een bord verhuizen kaarten uit On Hold en To Do waarvan de datum is aangebroken automatisch naar Doing en worden op vandaag herdateerd. Achterstallige kaarten krijgen een rode markering, vandaag-vervallende een oranje — het bord waarschuwt je voordat je zelfs maar leest
+- **Krachtig filteren en zoeken** — filter op tag, betreft, prioriteit en vervaldatum (achterstallig, vandaag vervallen, komende 7 dagen, zonder datum, plus het selectievakje «vandaag of eerder»); elke actieve datumfilter verbergt ook de Done-kolom, zodat afgerond werk niet in de weg staat. Direct zoeken in titels en beschrijvingen met gemarkeerde treffers. Bij het openen van een bord wordt elke actieve kaart waarvan de datum is aangebroken op vandaag herdateerd — geparkeerde kaarten verhuizen automatisch naar Doing, achterstallige Doing-kaarten worden ter plaatse herdateerd. Achterstallige kaarten krijgen een dikke rode rand om de hele kaart, vandaag-vervallende een oranje — het bord waarschuwt je voordat je zelfs maar leest
 - **Tweerichtingskoppelingen** — koppel kaarten aan elkaar; beide uiteinden blijven automatisch gesynchroniseerd
 - **Ongedaan maken / opnieuw** — Ctrl+Z / Ctrl+Y (of Ctrl+Shift+Z), per sessie per bord
 - **WIP-limieten** — per kolom in te stellen, met visuele waarschuwingen bij overschrijding
@@ -40,7 +40,9 @@ Als je alleen werkt — als ontwikkelaar, schrijver, onderzoeker of planner — 
 - **Sneltoetsen overal** — / zoeken, n nieuwe taak, s statistieken, ? hulp, Ctrl+S exporteren
 - **Diepe links** — deel een URL-fragment zoals index.html?detail-id=c42 om direct een specifieke kaart te openen
 - **Drag & drop** — vloeiend slepen van kaarten tussen en binnen kolommen, met sleepindicator; pijlknoppen zijn een touchvriendelijk alternatief
-- **Licht en donker thema** — volgt automatisch je systeemvoorkeur
+- **Datumsortering per kolom** — kaarten met vervaldatum staan bovenaan elke kolom, oudste eerst; kaarten zonder datum volgen in hun handmatige volgorde en kaarten met dezelfde datum behouden hun handmatige sleepvolgorde
+- **Licht en donker thema** — volgt automatisch je systeemvoorkeur en schakelt op elk moment via de werkbalkknop (keuze wordt bewaard); kaarten in On Hold en Done zijn gedimd om op de achtergrond te blijven — grijs in de lichte, donkerder in de donkere modus
+- **Hoekig ontwerp** — bewust geen afgeronde hoeken: kolommen, kaarten, velden en knoppen zijn allemaal strak haaks
 
 ## Exporteren en importeren
 

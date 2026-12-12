@@ -27,12 +27,12 @@ Se lavori da solo — sviluppatore, scrittore, ricercatore, pianificatore — no
 
 - **Più lavagne** — crea, rinomina ed elimina lavagne; organizza per progetto o mantieni una lavagna archivio
 - **Schede ricche** — titolo, descrizione in Markdown con anteprima dal vivo, data di scadenza con giorno della settimana (inserimento nel formato GG.MM.AAAA, oppure tramite il calendario integrato con settimana che inizia di domenica, domeniche in rosso e giorni lavorativi in grassetto), tag e campo «Riguarda»
-- **Priorità con codice colore** — ogni scheda porta una priorità alta / media / bassa, mostrata come banda colorata lungo il bordo: verde per bassa, ambra per media, rossa per alta. Scorri una colonna e vedi subito cosa merita la tua attenzione per primo — e riprendi esattamente dove ti eri fermato settimane dopo
+- **Priorità con codice colore** — ogni scheda porta una priorità alta / media / bassa, mostrata come banda colorata all'interno della scheda sul bordo sinistro (verde per bassa, ambra per media, rossa per alta) — sempre visibile, indipendentemente dallo stato della data. Scorri una colonna e vedi subito cosa merita la tua attenzione per primo — e riprendi esattamente dove ti eri fermato settimane dopo
 - **Cronologia tracciabile per scheda** — ogni scheda conserva il proprio registro dei cambiamenti: cosa è cambiato, quando, e da cosa a cosa — modifiche del titolo, cambi di priorità, spostamenti della scadenza, aggiornamenti dei tag e transizioni di colonna («Spostata: Doing → Done»). Il registro sta nella vista dettaglio della scheda, più recenti per primi, limitato agli ultimi 30 elementi
 - **Selezione multipla** — spunta le caselle di più schede, poi sposta l'intero lotto su un'altra lavagna con «Sposta su lavagna» (es. il tuo archivio o una lavagna dedicata a un progetto). Nuovi ID all'arrivo evitano collisioni; il drag & drop continua a funzionare anche mentre i filtri nascondono schede
 - **Connessioni visibili** — le schede collegate sono unite da fili animati («cime») tracciati sulla lavagna; al passaggio del mouse le cime di una scheda brillano mentre le altre svaniscono
 - **Colonna On Hold** — una corsia di parcheggio deliberata per il lavoro bloccato, accanto a To Do, Doing e Done
-- **Filtraggio e ricerca potenti** — filtra per tag, riguarda, priorità e scadenza (in ritardo, scade oggi, prossimi 7 giorni, senza data, più la casella «oggi o prima»); ogni filtro data attivo nasconde anche la colonna Fatto, così il lavoro concluso non disturba. Ricerca istantanea su titoli e descrizioni con corrispondenze evidenziate. All’apertura di una lavagna, le schede parcheggiate in On Hold o To Do la cui data è arrivata passano automaticamente in Doing e vengono ridatate a oggi. Le schede in ritardo ricevono un evidenziazione rossa, quelle che scadono oggi arancione — la lavagna ti avverte prima ancora che tu legga
+- **Filtraggio e ricerca potenti** — filtra per tag, riguarda, priorità e scadenza (in ritardo, scade oggi, prossimi 7 giorni, senza data, più la casella «oggi o prima»); ogni filtro data attivo nasconde anche la colonna Fatto, così il lavoro concluso non disturba. Ricerca istantanea su titoli e descrizioni con corrispondenze evidenziate. All’apertura di una lavagna, ogni scheda attiva la cui data è arrivata viene ridatata a oggi — le schede parcheggiate passano automaticamente in Doing, quelle in Doing in ritardo vengono ridatate sul posto. Le schede in ritardo ricevono un bordo rosso spesso attorno a tutta la scheda, quelle che scadono oggi uno arancione — la lavagna ti avverte prima ancora che tu legga
 - **Link bidirezionali** — collega schede tra loro; entrambe le estremità restano sincronizzate automaticamente
 - **Annulla / rifai** — Ctrl+Z / Ctrl+Y (o Ctrl+Shift+Z), per sessione e per lavagna
 - **Limiti WIP** — configurabili per colonna, con avvisi visivi al superamento
@@ -40,7 +40,9 @@ Se lavori da solo — sviluppatore, scrittore, ricercatore, pianificatore — no
 - **Scorciatoie da tastiera ovunque** — / per cercare, n per una nuova attività, s per le statistiche, ? per l'aiuto, Ctrl+S per esportare
 - **Deep link** — condividi un frammento URL come index.html?detail-id=c42 per aprire direttamente una scheda specifica
 - **Drag & drop** — trascinamento fluido delle schede tra e dentro le colonne, con indicatore di rilascio; i pulsanti freccia sono un'alternativa touch-friendly
-- **Tema chiaro e scuro** — segue automaticamente le preferenze del sistema
+- **Ordinamento delle colonne per data** — le schede con scadenza stanno in cima a ogni colonna, dalla più vecchia; le schede senza data seguono nel loro ordine manuale e quelle con la stessa data mantengono l'ordine di trascinamento manuale
+- **Tema chiaro e scuro** — segue automaticamente le preferenze del sistema e si commuta in qualsiasi momento tramite il pulsante della barra strumenti (scelta salvata); le schede in On Hold e Done sono attenuate per restare in secondo piano — grigie in modalità chiara, più scure in quella scura
+- **Design spigoloso** — volutamente nessun angolo arrotondato: colonne, schede, campi e pulsanti tutti a spigoli vivi
 
 ## Esportazione e importazione
 

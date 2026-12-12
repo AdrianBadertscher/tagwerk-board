@@ -27,12 +27,12 @@ Si trabajas solo — como desarrollador, escritor, investigador o planificador �
 
 - **Varios tableros** — crea, renombra y borra tableros; organiza por proyecto o mantén un tablero de archivo
 - **Tarjetas ricas** — título, descripción en Markdown con vista previa en vivo, fecha de vencimiento con día de la semana (entrada en formato DD.MM.AAAA, o mediante el calendario integrado con semana que empieza el domingo, domingos en rojo y días laborables en negrita), etiquetas y un campo «Afecta a»
-- **Prioridades con código de colores** — cada tarjeta lleva una prioridad alta / media / baja, mostrada como franja de color en el borde de la tarjeta: verde para baja, ámbar para media, rojo para alta. Recorre una columna con la vista y ve al instante qué merece tu atención primero — y retoma exactamente donde lo dejaste semanas después
+- **Prioridades con código de colores** — cada tarjeta lleva una prioridad alta / media / baja, mostrada como franja de color dentro de la tarjeta en el borde izquierdo (verde para baja, ámbar para media, roja para alta) — siempre visible, independientemente del estado de la fecha. Recorre una columna con la vista y ve al instante qué merece tu atención primero — y retoma exactamente donde lo dejaste semanas después
 - **Historial trazable por tarjeta** — cada tarjeta guarda su propio registro de cambios: qué cambió, cuándo y de qué a qué — ediciones de título, cambios de prioridad, movimientos de fecha, actualizaciones de etiquetas y transiciones de columna («Movida: Doing → Done»). El registro vive en la vista de detalle de la tarjeta, lo más reciente primero, con límite de las últimas 30 entradas
 - **Selección múltiple** — marca las casillas de varias tarjetas a la vez y envía todo el lote a otro tablero con «Mover a tablero» (p. ej. tu archivo o un tablero de proyecto dedicado). Identificadores nuevos a la llegada evitan colisiones; el drag & drop sigue funcionando aunque los filtros oculten tarjetas
 - **Conexiones visibles** — las tarjetas enlazadas se unen mediante hilos animados («cuerdas») dibujados sobre el tablero; al pasar el cursor sobre una tarjeta sus cuerdas brillan mientras las demás se atenúan
 - **Columna On Hold** — un carril de aparcamiento deliberado para el trabajo bloqueado, junto a To Do, Doing y Done
-- **Filtrado y búsqueda potentes** — filtra por etiqueta, afecta a, prioridad y fecha (vencida, vence hoy, próximos 7 días, sin fecha, más la casilla «hoy o anterior»); cualquier filtro de fecha activo oculta también la columna Done para que el trabajo terminado no estorbe. Búsqueda instantánea sobre títulos y descripciones con coincidencias resaltadas. Al abrir un tablero, las tarjetas aparcadas en On Hold o To Do cuya fecha ha llegado pasan automáticamente a Doing y se refechan a hoy. Las tarjetas vencidas reciben un resalte rojo, las que vencen hoy uno naranja — el tablero te avisa antes incluso de que leas
+- **Filtrado y búsqueda potentes** — filtra por etiqueta, afecta a, prioridad y fecha (vencida, vence hoy, próximos 7 días, sin fecha, más la casilla «hoy o anterior»); cualquier filtro de fecha activo oculta también la columna Done para que el trabajo terminado no estorbe. Búsqueda instantánea sobre títulos y descripciones con coincidencias resaltadas. Al abrir un tablero, cada tarjeta activa cuya fecha ha llegado se refecha a hoy — las aparcadas pasan automáticamente a Doing y las vencidas en Doing se refechan en su sitio. Las tarjetas vencidas reciben un borde rojo grueso alrededor de toda la tarjeta, las que vencen hoy uno naranja — el tablero te avisa antes incluso de que leas
 - **Enlaces bidireccionales** — enlaza tarjetas entre sí; ambos extremos se mantienen sincronizados automáticamente
 - **Deshacer / rehacer** — Ctrl+Z / Ctrl+Y (o Ctrl+Shift+Z), por sesión y por tablero
 - **Límites WIP** — configurables por columna, con avisos visuales al superarlos
@@ -40,7 +40,9 @@ Si trabajas solo — como desarrollador, escritor, investigador o planificador �
 - **Atajos de teclado en todas partes** — / para buscar, n nueva tarea, s estadísticas, ? ayuda, Ctrl+S exportar
 - **Enlaces profundos** — comparte un fragmento de URL como index.html?detail-id=c42 para abrir directamente una tarjeta concreta
 - **Drag & drop** — arrastre fluido de tarjetas entre y dentro de columnas, con indicador de colocación; los botones de flecha son una alternativa táctil
-- **Tema claro y oscuro** — sigue automáticamente la preferencia de tu sistema
+- **Ordenación de columnas por fecha** — las tarjetas con fecha van arriba en cada columna, la más antigua primero; las sin fecha siguen en su orden manual y las que comparten fecha mantienen su orden de arrastre manual
+- **Tema claro y oscuro** — sigue automáticamente la preferencia de tu sistema y se cambia en cualquier momento con el botón de la barra de herramientas (elección guardada); las tarjetas en On Hold y Done están atenuadas para pasar a segundo plano — grises en modo claro, más oscuras en modo oscuro
+- **Diseño anguloso** — deliberadamente sin esquinas redondeadas: columnas, tarjetas, campos y botones, todos de bordes rectos
 
 ## Exportación e importación
 

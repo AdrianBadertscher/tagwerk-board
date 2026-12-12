@@ -196,22 +196,24 @@
 
   // Auto-promote on board open: every card parked in "waiting" or "todo" whose due
   // date is today or older moves to the end of "doing" and its due date is reset to
-  // today. Pure function; returns `state` untouched when no card qualifies.
-  // Each promoted card gets one changelog entry per effect (move + due reset),
-  // so the card log stays truthful and one Ctrl+Z reverts the whole sweep.
+  // today. Cards ALREADY in "doing" keep their position but are re-dated to today
+  // when overdue (< today), so every active column stays date-consistent.
+  // Pure function; returns `state` untouched when no card qualifies.
   function reviveDueCards(state, today = isoDate(new Date())) {
     const doingIdx = state.columns.findIndex(c => c.id === 'doing');
     if (doingIdx < 0) return state;
     const movingIds = [];
+    const redateIds = [];
     state.columns.forEach((col, i) => {
-      if (i === doingIdx) return;
-      if (col.id !== 'waiting' && col.id !== 'todo') return;
+      if (col.id === 'done') return;                     // finished work is never touched
       col.cardIds.forEach(id => {
         const card = state.cards[id];
-        if (card && card.due && card.due <= today) movingIds.push(id);
+        if (!card || !card.due || card.due > today) return;
+        if (i === doingIdx) { if (card.due < today) redateIds.push(id); }
+        else movingIds.push(id);
       });
     });
-    if (!movingIds.length) return state;
+    if (!movingIds.length && !redateIds.length) return state;
     const cards = { ...state.cards };
     const columns = state.columns.map(c => ({ ...c, cardIds: [...c.cardIds] }));
     movingIds.forEach(id => {
@@ -224,7 +226,38 @@
       columns.forEach(c => { c.cardIds = c.cardIds.filter(x => x !== id); });
       columns[doingIdx].cardIds.push(id);
     });
+    // Re-date overdue Doing cards in place; no move, no order change, just the date.
+    redateIds.forEach(id => {
+      addLog(cards, id, 'Due date: ' + cards[id].due + ' → ' + today);
+      cards[id] = { ...cards[id], due: today };
+    });
     return { ...state, cards, columns };
+  }
+
+  // Canonical column order, applied to the REAL cardIds arrays (not just the view):
+  // dated cards first (oldest on top), undated cards after them. The sort is
+  // stable, so cards sharing the same date keep their manual drag order, and
+  // undated cards keep theirs. Keeping the data model in this order makes the
+  // drop handler's real-array indexes agree with the sorted display again.
+  function normalizeColumnOrder(state) {
+    const cmp = (a, b) => {
+      const ca = state.cards[a], cb = state.cards[b];
+      const da = ca && ca.due ? ca.due : '';
+      const db = cb && cb.due ? cb.due : '';
+      if (da && db) return da < db ? -1 : da > db ? 1 : 0;   // both dated: oldest first
+      if (da) return -1;                                      // dated before undated
+      if (db) return 1;
+      return 0;                                               // same group: manual order (stable)
+    };
+    let changed = false;
+    const columns = state.columns.map(c => {
+      const sorted = [...c.cardIds].sort(cmp);
+      for (let i = 0; i < sorted.length; i++) {
+        if (sorted[i] !== c.cardIds[i]) { changed = true; return { ...c, cardIds: sorted }; }
+      }
+      return c;
+    });
+    return changed ? { ...state, columns } : state;
   }
 
   function deleteCard(state, cardId) {
@@ -495,6 +528,7 @@
     createBoard, addCard, shiftCard, moveCard, updateCard, parseTags,
     isoDate, isOverdue, deleteCard, findColumnIndex, isValid,
     reviveDueCards,
+    normalizeColumnOrder,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Board = api;
