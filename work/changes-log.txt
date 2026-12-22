@@ -1,0 +1,48 @@
+Tagwerk Board — Changes Log
+============================
+
+2026-12-22 — Codebase cleanup and feature implementation
+---------------------------------------------------------
+
+Architecture cleanup:
+- Removed duplicate script tags from index.html (was loading both script.js
+  and 6 extracted modules that duplicated event listeners)
+- Removed duplicate id="md-toolbar" element from index.html
+- Deleted broken extracted modules: ui.js, detail.js, filters.js,
+  importExport.js, boardLogic.js, keyboard.js
+- Deleted placeholder files: utils.js, constants.js, board_orig.js,
+  board_original.js
+- Cleaned up doc/: removed .desc files for deleted modules
+
+Bug fixes:
+- Fixed renderStats ternary bug (.count on array is undefined)
+- Fixed duplicate descEditing = edit; line in setDescMode
+- Fixed missing semicolon after scriptMdCopy declaration
+- Removed duplicate md-copy click handler (was registered twice)
+- Removed _unusedMdTools dead code
+
+Security:
+- Added CSP meta tag to index.html
+- Added localStorage quota error surfacing (alert on QuotaExceededError)
+- Added alert-storage-quota i18n key (de + en)
+
+Type definitions:
+- Rewrote board.d.ts to match actual API (added missing functions,
+  fixed COLUMNS type, added new interfaces)
+
+Features implemented:
+- Date rules: todo cards undated, On Hold requires date, Planning assigns
+  dates on move-in
+- Date grouping in Planning and On Hold columns with date headers
+- Per-group WIP limit for Planning column (configurable in Stats view)
+- Group header colors: orange for today, red when over WIP limit
+- Column rename: Doing -> Planning (with migration for existing boards)
+- Auto-move: todo card + date entered -> moves to Planning
+- Auto-move: dated todo cards -> moved to Planning on board load
+- Drop into Planning: undated card gets group date or today's date
+- Arrow-button move to Planning: undated card gets today's date
+
+Documentation:
+- Updated README.md (Features section)
+- Rewrote instruction.md (current architecture, column model, date rules)
+- Updated work/changes-log.txt

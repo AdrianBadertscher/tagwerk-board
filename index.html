@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Tagwerk Board</title>
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233f6ad8'%3E%3C/rect%3E%3Crect x='10' y='14' width='12' height='28' rx='3' fill='%23ffffff'/%3E%3Crect x='26' y='14' width='12' height='36' rx='3' fill='%23ffffff'/%3E%3Crect x='42' y='14' width='12' height='20' rx='3' fill='%23ffffff'/%3E%3C/svg%3E">
@@ -82,6 +83,7 @@
            right after opening it. A div never forwards clicks. -->
       <div class="field">
         <span data-i18n="detail-description-label">Beschreibung</span>
+        <div id="md-editor-wrap" style="position: relative;">
         <div id="md-toolbar" class="md-toolbar">
           <span id="md-tools">
             <button type="button" data-md="h1" title="Überschrift 1">H1</button>
@@ -91,33 +93,24 @@
             <button type="button" data-md="bold" title="Fett">B</button>
             <button type="button" data-md="italic" title="Kursiv">I</button>
             <button type="button" data-md="underline" title="Unterstrichen">U</button>
+            <button type="button" data-md="code" title="Inline-Code">&lt;/&gt;</button>
+            <button type="button" data-md="codeblock" title="Code-Block">{ }</button>
+            <button type="button" data-md="datestamp" title="Datums-Marke einfügen">📅</button>
             <span class="sep"></span>
             <button type="button" data-md="ul" title="Punktliste">• Liste</button>
             <button type="button" data-md="task" title="Checkliste">☑</button>
             <span class="sep"></span>
             <button type="button" data-md="link" title="Link einfügen">🔗</button>
+            <input id="md-cardlink-search" type="text"
+                   data-i18n-placeholder="link-search-placeholder"
+                   placeholder="Karte verlinken…" autocomplete="off">
             <button type="button" data-md="img" title="Bild einfügen">🖼</button>
           </span>
           <button type="button" id="md-copy" hidden
                   data-i18n="md-copy" data-i18n-title="md-copy-title"
                   title="Beschreibung als Rich-Text in die Zwischenablage kopieren">📋 Kopieren</button>
         </div>
-        <!-- Markdown toolbar: edit mode only (visibility is toggled by
-             setDescMode in script.js). Buttons act on the textarea selection. -->
-        <div id="md-toolbar" class="md-toolbar" hidden>
-          <button type="button" data-md="h1" title="Überschrift 1 (#)">H1</button>
-          <button type="button" data-md="h2" title="Überschrift 2 (##)">H2</button>
-          <button type="button" data-md="h3" title="Überschrift 3 (###)">H3</button>
-          <span class="md-sep"></span>
-          <button type="button" data-md="bold" title="Fett (**Text**)"><b>B</b></button>
-          <button type="button" data-md="italic" title="Kursiv (*Text*)"><i>I</i></button>
-          <button type="button" data-md="underline" title="Unterstrichen (_Text_)"><u>U</u></button>
-          <span class="md-sep"></span>
-          <button type="button" data-md="ul" title="Punktliste (- Text)">• Liste</button>
-          <button type="button" data-md="task" title="Checkbox-Liste (- [ ] Text)">☑ Checkliste</button>
-          <span class="md-sep"></span>
-          <button type="button" data-md="link" title="Link ([Text](https://…))">🔗 Link</button>
-          <button type="button" data-md="img" title="Bild (![Beschreibung](https://…))">🖼 Bild</button>
+        <div id="md-cardlink-list" class="lp-list" hidden></div>
         </div>
         <!-- Render/edit swap: the rendered markdown sits exactly where the
              raw textarea appears, so toggling views does not move the form. -->
@@ -148,8 +141,14 @@
           <div id="link-chips" class="chips"></div>
         </div>
       </label>
-      <label><span data-i18n="detail-tags-label">Tags</span> <input name="tags" type="text" data-i18n-placeholder="tags-placeholder" placeholder="e.g. bug, frontend"></label>
-      <label><span data-i18n="detail-affects-label">Betrifft</span> <input name="affects" type="text" data-i18n-placeholder="affects-placeholder" placeholder="e.g. team, projekt-x"></label>
+      <div class="suggest-field">
+        <label><span data-i18n="detail-tags-label">Tags</span> <input name="tags" type="text" autocomplete="off" data-i18n-placeholder="tags-placeholder" placeholder="e.g. bug, frontend"></label>
+        <div id="tags-suggest" class="suggest-dropdown" hidden></div>
+      </div>
+      <div class="suggest-field">
+        <label><span data-i18n="detail-affects-label">Betrifft</span> <input name="affects" type="text" autocomplete="off" data-i18n-placeholder="affects-placeholder" placeholder="e.g. team, projekt-x"></label>
+        <div id="affects-suggest" class="suggest-dropdown" hidden></div>
+      </div>
       <details id="detail-history">
         <summary data-i18n="detail-history-summary">Verlauf</summary>
         <ul id="detail-log" class="log"></ul>
@@ -179,9 +178,9 @@
     <form method="dialog" class="detail-actions"><span class="spacer"></span><button class="primary" data-i18n="shortcuts-close">Schliessen</button></form>
   </dialog>
 
-  <script src="i18n.js"></script>
-  <script src="board.js"></script>
-  <script src="history.js"></script>
-  <script src="script.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/board.js"></script>
+  <script src="js/history.js"></script>
+  <script src="js/script.js"></script>
 </body>
 </html>

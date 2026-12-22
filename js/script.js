@@ -1,8 +1,8 @@
 // Kanban board UI logic. Depends on i18n.js (window.I18n_), board.js (window.Board) and history.js (window.History_).
 
-// ---- i18n bootstrap: resolve the language BEFORE anything renders ----
-I18n_.setLang(I18n_.detectLang(null, localStorage));
-document.documentElement.lang = I18n_.getLang();
+// ---- i18n bootstrap: resolve the language, loading catalogs on demand ----
+// German is bundled inline; other languages load dynamically via <script>.
+// Until a catalog loads, t() falls back to German — the UI never breaks.
 const t = (key, args) => I18n_.t(key, args);
 
 // Translate all statically declared elements (index.html, data-i18n-* attributes).
@@ -20,24 +20,35 @@ function renderLangSelect() {
   langSelect.innerHTML = '';
   I18n_.LANGUAGES.forEach(l => langSelect.add(new Option(l.label, l.code, false, l.code === I18n_.getLang())));
 }
+
 langSelect.addEventListener('change', () => {
-  I18n_.setLang(langSelect.value);
-  I18n_.persistLang(I18n_.getLang(), localStorage);
-  document.documentElement.lang = I18n_.getLang();
-  applyI18n();
-  renderLangSelect();
-  render();
+  const code = langSelect.value;
+  I18n_.persistLang(code, localStorage);
+  // setLang returns a Promise that resolves once the catalog is available
+  // (either already loaded or freshly fetched). Re-render after it resolves.
+  I18n_.setLang(code).then(() => {
+    document.documentElement.lang = I18n_.getLang();
+    applyI18n();
+    renderLangSelect();
+    renderFilterOptions();
+    render();
+  });
 });
 
 const LEGACY_KEY = 'kanban-board:v1';
 const META_KEY = 'kanban-meta:v1';
-const boardKey = id => 'kanban-board:v1:' + id;
+const scriptBoardKey = id => 'kanban-board:v1:' + id;
 
 function read(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
 }
 function write(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage unavailable */ }
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {
+    if (e.name === 'QuotaExceededError') {
+      alert(t('alert-storage-quota'));
+    }
+    console.warn('localStorage write failed:', e.message);
+  }
 }
 function remove(key) {
   try { localStorage.removeItem(key); } catch (e) { /* storage unavailable */ }
@@ -74,15 +85,16 @@ function loadMeta() {
   if (Board.isValidMeta(m)) return m;
   const meta = Board.createMeta();
   const legacy = read(LEGACY_KEY);
-  if (Board.isValid(legacy)) write(boardKey('b1'), legacy);
+  if (Board.isValid(legacy)) write(scriptBoardKey('b1'), legacy);
   write(META_KEY, meta);
   return meta;
 }
 
 function loadBoard(id) {
-  const s = read(boardKey(id));
-  // symmetrizeLinks migrates legacy one-sided links on first load; idempotent afterwards.
-  return Board.isValid(s) ? Board.symmetrizeLinks(s) : Board.createBoard();
+  const s = read(scriptBoardKey(id));
+  // migrateColumnTitles updates column titles to current definitions (e.g. "Doing" → "Planning").
+  // symmetrizeLinks migrates legacy one-sided links on first load; both are idempotent afterwards.
+  return Board.isValid(s) ? Board.symmetrizeLinks(Board.migrateColumnTitles(s)) : Board.createBoard();
 }
 
 let meta = loadMeta();
@@ -94,8 +106,11 @@ let state = history.present;
 // (dated first, oldest on top, manual order within equal dates), so the
 // drag & drop indexes computed from the sorted display always match the
 // data model. Idempotent: returns the same object when already canonical.
-function update(next) {
-  next = Board.normalizeColumnOrder(next);
+// `structural` is false for edits that don't affect column order or due
+// dates (title, description, tags, affects, priority, links) — skipping
+// the sort avoids O(N log N) work on every keystroke-driven render.
+function update(next, structural = true) {
+  if (structural) next = Board.normalizeColumnOrder(next);
   if (next === state) return;
   setHistory(History_.push(history, next));
 }
@@ -104,7 +119,7 @@ function setHistory(h) {
   if (h === history) return;
   history = h;
   state = h.present;
-  write(boardKey(meta.activeId), state);
+  write(scriptBoardKey(meta.activeId), state);
   render();
 }
 
@@ -122,14 +137,17 @@ function switchBoard(id) {
   selected.clear();
 }
 
-// Auto-promotion sweep: on opening (or switching to) a board, every waiting/todo
-// card whose due date is today or older moves to Doing with due reset to today.
+// Auto-promotion sweep: on opening (or switching to) a board,
+// 1. every todo card that has a due date moves to Doing (todo cards are undated)
+// 2. every waiting/todo card whose due date is today or older moves to Doing
+//    with due reset to today.
 // Deliberately run through update() AFTER history init, so the whole sweep is a
 // single entry in the undo history — one Ctrl+Z reverts it if the automatism
 // was overly eager. No-op (state unchanged, nothing pushed) when no card qualifies.
 function autoPromote() {
-  const revived = Board.reviveDueCards(state, Board.isoDate(new Date()));
-  if (revived !== state) update(revived);
+  let next = Board.promoteDatedTodoCards(state);
+  next = Board.reviveDueCards(next, Board.isoDate(new Date()));
+  if (next !== state) update(next);
 }
 
 const boardEl = document.getElementById('board');
@@ -158,7 +176,7 @@ function render() {
   const doneColIdx = state.columns.length - 1;
   const filtering = isFiltering();
   let shown = 0;
-  boardEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
   state.columns.forEach((col, colIdx) => {
     const section = document.createElement('section');
     section.className = 'column';
@@ -193,12 +211,49 @@ function render() {
       if (!da && db) return 1;
       return 0;                                              // both undated: manual order
     });
+    // Pre-compute group sizes for the "doing" (Planning) column: count ALL
+    // cards per due date (not just visible ones) so the WIP limit reflects
+    // the true group size regardless of filtering. The "waiting" (On Hold)
+    // column is also grouped by date but has no WIP limit, so no counts needed.
+    const groupCounts = {};
+    const plannedLimit = state.plannedWipLimit || 0;
+    const groupByDate = col.id === 'doing' || col.id === 'waiting';
+    if (col.id === 'doing') {
+      col.cardIds.forEach(id => {
+        const c = state.cards[id];
+        if (c && c.due) groupCounts[c.due] = (groupCounts[c.due] || 0) + 1;
+      });
+    }
+    let currentGroupDate = null;
     visibleIds.forEach(id => {
       if (hideDone && colIdx === doneColIdx) return;  // skip the whole "Done" column
       const m = Board.matchCard(state.cards[id], filter, filterDates);
       if (!m) return;
       shown++;
-      list.appendChild(renderCard(state.cards[id], colIdx, today, m.indices, filtering));
+      const card = state.cards[id];
+      // Group cards by due date in the "doing" (Planning) and "waiting" (On Hold)
+      // columns: insert a date header whenever the due date changes between
+      // consecutive cards. Only "doing" shows count vs WIP limit and red marking.
+      if (groupByDate && card.due && currentGroupDate !== card.due) {
+        currentGroupDate = card.due;
+        const header = document.createElement('li');
+        header.className = 'group-header';
+        header.dataset.date = card.due;
+        // Orange when the group's date is today.
+        if (card.due === today) header.classList.add('group-header-blue');
+        const span = document.createElement('strong');
+        if (col.id === 'doing') {
+          const count = groupCounts[card.due] || 0;
+          // Red (via !important CSS) when over WIP limit.
+          if (plannedLimit && count > plannedLimit) header.classList.add('group-header-over-wip');
+          span.textContent = fmtDue(card.due) + (plannedLimit ? ' (' + count + '/' + plannedLimit + ')' : '');
+        } else {
+          span.textContent = fmtDue(card.due);
+        }
+        header.appendChild(span);
+        list.appendChild(header);
+      }
+      list.appendChild(renderCard(card, colIdx, today, m.indices, filtering));
     });
     section.appendChild(list);
 
@@ -218,8 +273,10 @@ function render() {
       });
       section.appendChild(form);
     }
-    boardEl.appendChild(section);
+    frag.appendChild(section);
   });
+  boardEl.innerHTML = '';
+  boardEl.appendChild(frag);
   filterStatus.textContent = filtering ? t('filter-status', [shown, Object.keys(state.cards).length]) : '';
   filterClear.hidden = !filtering;
   renderSelectionStatus();
@@ -283,19 +340,15 @@ function renderCard(card, colIdx, today, hits = [], filtering = false) {
   else if (card.due && card.due === today) li.classList.add('due-today');
   li.dataset.id = id;
   li.draggable = true; // safe while filtered: the drop handler maps visible anchors to real positions
+  if (selected.has(id)) li.classList.add('selected');
   // Multi-select checkbox; click must not open the detail dialog.
+  // Events are handled via delegation on boardEl — no per-card listeners.
   const tick = document.createElement('input');
   tick.type = 'checkbox';
   tick.className = 'card-select';
   tick.checked = selected.has(id);
   tick.title = t('card-select-title');
   tick.setAttribute('aria-label', t('card-select-aria', id));
-  tick.addEventListener('click', e => e.stopPropagation());
-  tick.addEventListener('change', () => {
-    if (tick.checked) selected.add(id); else selected.delete(id);
-    li.classList.toggle('selected', tick.checked);
-    renderSelectionStatus();
-  });
   li.appendChild(tick);
   const body = document.createElement('button');
   body.type = 'button';
@@ -358,58 +411,56 @@ function renderCard(card, colIdx, today, hits = [], filtering = false) {
     (card.links || []).forEach(lid => {
       const lk = document.createElement('span');
       lk.className = 'card-link';
+      lk.dataset.linked = lid;
       lk.textContent = '🔗 ' + lid;
       lk.title = t('link-chip-title', lid);
-      // Click on the chip opens the linked card instead of this one.
-      lk.addEventListener('click', e => { e.stopPropagation(); openDetail(lid); });
       links.appendChild(lk);
     });
     meta.appendChild(links);
   }
   if (meta.childNodes.length) body.appendChild(meta);
-  body.addEventListener('click', () => openDetail(id));
   li.appendChild(body);
 
   const actions = document.createElement('div');
   actions.className = 'actions';
   actions.append(
-    button('←', t('move-left'), colIdx === 0, () => update(Board.shiftCard(state, id, -1))),
-    button('→', t('move-right'), colIdx === state.columns.length - 1, () => update(Board.shiftCard(state, id, 1))),
-    button('✕', t('delete'), false, () => update(Board.deleteCard(state, id))),
+    actionButton('←', t('move-left'), 'left', colIdx === 0),
+    actionButton('→', t('move-right'), 'right', colIdx === state.columns.length - 1),
+    actionButton('✕', t('delete'), 'delete', false),
   );
   li.appendChild(actions);
-  // Rope glow: hovering a card highlights its links; leaving dims back.
-  li.addEventListener('mouseenter', () => { if ((card.links || []).length) { hotCard = id; drawRopes(); } });
-  li.addEventListener('mouseleave', () => { hotCard = null; drawRopes(); });
   return li;
 }
 
-// Fill `el` with `text`, wrapping the characters at `hits` (string indices) in <mark>.
-function highlight(el, text, hits) {
-  const set = new Set(hits);
-  let run = '', marked = false;
-  const flush = () => {
-    if (!run) return;
-    if (marked) { const m = document.createElement('mark'); m.textContent = run; el.appendChild(m); }
-    else el.appendChild(document.createTextNode(run));
-    run = '';
-  };
-  for (let i = 0; i < text.length; i++) {
-    if (set.has(i) !== marked) { flush(); marked = !marked; }
-    run += text[i];
-  }
-  flush();
-}
-
-function button(label, title, disabled, onClick) {
+// Action button without a per-element click listener — handled via delegation.
+function actionButton(label, title, action, disabled) {
   const b = document.createElement('button');
   b.type = 'button';
   b.textContent = label;
   b.title = title;
   b.setAttribute('aria-label', title);
+  b.dataset.action = action;
   b.disabled = disabled;
-  b.addEventListener('click', onClick);
   return b;
+}
+
+// Fill `el` with `text`, wrapping the characters at `hits` (string indices) in <mark>.
+function highlight(el, text, hits) {
+  const set = new Set(hits);
+  const parts = [];
+  let run = [], marked = false;
+  const flush = () => {
+    if (!run.length) return;
+    const text = run.join('');
+    if (marked) { const m = document.createElement('mark'); m.textContent = text; el.appendChild(m); }
+    else el.appendChild(document.createTextNode(text));
+    run = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    if (set.has(i) !== marked) { flush(); marked = !marked; }
+    run.push(text[i]);
+  }
+  flush();
 }
 
 // ---- Toolbar: board switcher + undo/redo ----
@@ -428,7 +479,8 @@ function renderToolbar() {
 }
 
 function boardName() {
-  return meta.boards.find(b => b.id === meta.activeId).name;
+  const b = meta.boards.find(b => b.id === meta.activeId);
+  return b ? b.name : t('Kanban Board');
 }
 
 boardSelect.addEventListener('change', () => { switchBoard(boardSelect.value); autoPromote(); });
@@ -449,7 +501,7 @@ document.getElementById('board-delete').addEventListener('click', () => {
   if (meta.boards.length === 1 || !confirm(t('confirm-delete-board', boardName()))) return;
   const id = meta.activeId;
   setMeta(Board.removeBoard(meta, id));
-  remove(boardKey(id));
+  remove(scriptBoardKey(id));
   switchBoard(meta.activeId);
   autoPromote();
 });
@@ -549,8 +601,8 @@ moveBtn.addEventListener('click', () => {
   }
   const res = Board.moveCards(state, target, [...selected]);
   if (!res) return;
-  write(boardKey(targetId), res.target);
-  write(boardKey(meta.activeId), res.source);
+  write(scriptBoardKey(targetId), res.target);
+  write(scriptBoardKey(meta.activeId), res.source);
   history = History_.create(res.source);   // fresh history: no phantom-undo across boards
   state = res.source;
   selected.clear();
@@ -592,14 +644,18 @@ function isFiltering() {
   return !!(filter.query.trim() || filter.tag || filter.affects || filter.priority || filter.due || filter.dueUntilToday);
 }
 
+let filterOptionsCache = '';
 function renderFilterOptions() {
   const tags = Board.allTags(state);
+  const affects = Board.allAffects(state);
+  const cacheKey = tags.join('|') + '#' + affects.join('|') + '#' + I18n_.getLang();
+  if (cacheKey === filterOptionsCache) return;
+  filterOptionsCache = cacheKey;
   if (filter.tag && !tags.includes(filter.tag)) filter.tag = '';
   tagEl.innerHTML = '';
   tagEl.add(new Option(t('all-tags'), ''));
   tags.forEach(tg => tagEl.add(new Option('#' + tg, tg)));
   tagEl.value = filter.tag;
-  const affects = Board.allAffects(state);
   if (filter.affects && !affects.includes(filter.affects)) filter.affects = '';
   affectEl.innerHTML = '';
   affectEl.add(new Option(t('all-affects'), ''));
@@ -633,16 +689,16 @@ filterClear.addEventListener('click', () => {
 // Export ALL boards at once as a single bundle file. The bundle reuses the
 // per-board exportBoard() format for every entry, so each entry passes
 // through importBoard()'s validation unchanged on the way back in.
-const BUNDLE_KIND = 'kanban-bundle';
-const BUNDLE_VERSION = 1;
+const scriptBundleKind = 'kanban-bundle';
+const scriptBundleVersion = 1;
 
 function exportAllBoards() {
   return {
-    kind: BUNDLE_KIND,
-    version: BUNDLE_VERSION,
+    kind: scriptBundleKind,
+    version: scriptBundleVersion,
     exportedAt: new Date().toISOString(),
     boards: meta.boards.map(b => {
-      const stored = read(boardKey(b.id));
+      const stored = read(scriptBoardKey(b.id));
       // Missing storage for a listed board is a data inconsistency; skip with a loud warning
       // instead of silently exporting an empty board.
       if (!stored) console.warn(t('console-export-missing', [b.name, b.id]));
@@ -677,7 +733,7 @@ function importOneBoard(payload) {
   const result = Board.importBoard(typeof payload === 'string' ? payload : JSON.stringify(payload));
   if (!result) return null;
   setMeta(Board.addBoard(meta, result.name));
-  write(boardKey(meta.activeId), result.state);
+  write(scriptBoardKey(meta.activeId), result.state);
   return meta.activeId;
 }
 
@@ -698,7 +754,7 @@ importFile.addEventListener('change', async () => {
     return;
   }
 
-  if (parsed && parsed.kind === BUNDLE_KIND && Array.isArray(parsed.boards)) {
+  if (parsed && parsed.kind === scriptBundleKind && Array.isArray(parsed.boards)) {
     const ok = [], failed = [];
     for (const entry of parsed.boards) {
       const id = importOneBoard(entry);
@@ -779,13 +835,42 @@ function tile(label, value, warn) {
   return d;
 }
 
+let statsSubView = 'overview';
+let objectColorMode = 'duration';   // 'duration' | 'tag' | 'affects'
+let objectFilter = '';
+let objectPositions = {};            // cardId -> {x, y} in graph coordinates
+let refocusObjectFilter = false;     // restore focus to filter after re-render
+let objectZoom = 1;                  // graph zoom level (1 = 100%)
+
+const OBJECT_PALETTE = ['#4caf50', '#2196f3', '#ff9800', '#f44336', '#9c27b0', '#00bcd4', '#ff5722', '#607d8b'];
+const OBJECT_W = 900, OBJECT_H = 600;
+
 function renderStats() {
   const s = Board.boardStats(state);
   const today = Board.isoDate(new Date());
-  const todayCount = Object.values(state.cards).filter(c => c.due === today).count ? 0 : Object.values(state.cards).filter(c => c.due === today).length;
+  const doneCol = state.columns[state.columns.length - 1];
+  const todayCount = Object.keys(state.cards).filter(id =>
+    state.cards[id].due === today && !doneCol.cardIds.includes(id)
+  ).length;
   statsEl.innerHTML = '';
   statsEl.setAttribute('aria-label', t('stats-aria'));
 
+  // ---- Sub-tab navigation ----
+  const tabs = document.createElement('div');
+  tabs.className = 'stats-tabs';
+  ['overview', 'objects'].forEach(tab => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'stats-tab' + (statsSubView === tab ? ' active' : '');
+    btn.textContent = t('stats-tab-' + tab);
+    btn.addEventListener('click', () => { statsSubView = tab; renderStats(); });
+    tabs.appendChild(btn);
+  });
+  statsEl.appendChild(tabs);
+
+  if (statsSubView === 'objects') { renderObjectView(); return; }
+
+  // ---- Overview (existing content) ----
   const tiles = document.createElement('div');
   tiles.className = 'tiles';
   tiles.append(
@@ -822,21 +907,336 @@ function renderStats() {
     label.appendChild(input);
     wipBox.appendChild(label);
   });
+  // Per-group WIP limit for the "doing" (Planned) column: applies to every
+  // date group in that column. 0 = no limit.
+  const plannedLabel = document.createElement('label');
+  plannedLabel.className = 'wip-row';
+  plannedLabel.textContent = t('stats-planned-group-wip');
+  const plannedInput = document.createElement('input');
+  plannedInput.type = 'number';
+  plannedInput.min = 0;
+  plannedInput.max = 999;
+  plannedInput.value = state.plannedWipLimit || 0;
+  plannedInput.addEventListener('change', () => update(Board.setPlannedWipLimit(state, plannedInput.value)));
+  plannedLabel.appendChild(plannedInput);
+  wipBox.appendChild(plannedLabel);
 
   statsEl.append(tiles, warn, chartBox, wipBox);
 }
 
+// ---- Object view: draggable rectangular cards with filter and color modes ----
+// Cards show [id] – Title, #tags and @affects. Links are drawn as SVG lines
+// between card centers. Cards can be dragged to reposition. Color mode:
+// duration (age), tag (first tag's color), or affects (first affect's color).
+function renderObjectView() {
+  const allCards = Object.values(state.cards);
+
+  // ---- Controls: filter + color mode ----
+  const controls = document.createElement('div');
+  controls.className = 'object-controls';
+
+  const filterInput = document.createElement('input');
+  filterInput.type = 'text';
+  filterInput.className = 'object-filter';
+  filterInput.placeholder = t('stats-objects-filter');
+  filterInput.value = objectFilter;
+  filterInput.addEventListener('input', () => {
+    objectFilter = filterInput.value;
+    refocusObjectFilter = true;
+    renderStats();
+  });
+  controls.appendChild(filterInput);
+
+  const colorLabel = document.createElement('span');
+  colorLabel.textContent = t('stats-objects-color');
+  controls.appendChild(colorLabel);
+
+  const colorSelect = document.createElement('select');
+  colorSelect.className = 'object-color-select';
+  [['duration', 'stats-color-duration'], ['tag', 'stats-color-tag'], ['affects', 'stats-color-affects']]
+    .forEach(([val, key]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = t(key);
+      if (objectColorMode === val) opt.selected = true;
+      colorSelect.appendChild(opt);
+    });
+  colorSelect.addEventListener('change', () => { objectColorMode = colorSelect.value; renderStats(); });
+  controls.appendChild(colorSelect);
+  statsEl.appendChild(controls);
+
+  // Restore focus to the filter input after re-render (e.g. after typing)
+  if (refocusObjectFilter) {
+    filterInput.focus();
+    filterInput.setSelectionRange(filterInput.value.length, filterInput.value.length);
+    refocusObjectFilter = false;
+  }
+
+  // ---- Filter cards ----
+  const q = objectFilter.trim().toLowerCase();
+  const cards = !q ? allCards : allCards.filter(c => {
+    const hay = ('[ ' + c.id + '] ' + c.title + ' ' + (c.tags || []).join(' ') + ' ' + (c.affects || []).join(' ')).toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (!cards.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = t('link-no-hits');
+    statsEl.appendChild(empty);
+    return;
+  }
+
+  // ---- Build color maps for tag/affects modes ----
+  const tagColors = {}, affectColors = {};
+  if (objectColorMode === 'tag') {
+    const tags = [...new Set(cards.flatMap(c => c.tags || []))].sort();
+    tags.forEach((tag, i) => { tagColors[tag] = OBJECT_PALETTE[i % OBJECT_PALETTE.length]; });
+  } else if (objectColorMode === 'affects') {
+    const affects = [...new Set(cards.flatMap(c => c.affects || []))].sort();
+    affects.forEach((af, i) => { affectColors[af] = OBJECT_PALETTE[i % OBJECT_PALETTE.length]; });
+  }
+
+  function cardColor(card) {
+    if (objectColorMode === 'tag') {
+      const tag = (card.tags || [])[0];
+      return tagColors[tag] || 'var(--panel)';
+    }
+    if (objectColorMode === 'affects') {
+      const af = (card.affects || [])[0];
+      return affectColors[af] || 'var(--panel)';
+    }
+    // duration
+    const now = Date.now(), dayMs = 24 * 60 * 60 * 1000;
+    const ageDays = (now - (card.created || now)) / dayMs;
+    if (ageDays > 30) return '#f44336';
+    if (ageDays > 7) return '#ff9800';
+    return '#4caf50';
+  }
+
+  // ---- Initial layout: circle ----
+  const visibleIds = new Set(cards.map(c => c.id));
+  cards.forEach((card, i) => {
+    if (!objectPositions[card.id]) {
+      const angle = (i / cards.length) * 2 * Math.PI - Math.PI / 2;
+      const radius = Math.min(OBJECT_W, OBJECT_H) / 2 - 100;
+      objectPositions[card.id] = {
+        x: OBJECT_W / 2 + radius * Math.cos(angle) - 90,
+        y: OBJECT_H / 2 + radius * Math.sin(angle) - 40,
+      };
+    }
+  });
+  // Remove positions of cards no longer visible
+  Object.keys(objectPositions).forEach(id => { if (!visibleIds.has(id)) delete objectPositions[id]; });
+
+  // ---- Graph container (full width, zoomable) ----
+  const graph = document.createElement('div');
+  graph.className = 'object-graph';
+  graph.style.height = OBJECT_H + 'px';
+
+  // Inner wrapper for zoom scaling
+  const graphInner = document.createElement('div');
+  graphInner.className = 'object-graph-inner';
+  graphInner.style.width = OBJECT_W + 'px';
+  graphInner.style.height = OBJECT_H + 'px';
+  graphInner.style.transform = 'scale(' + objectZoom + ')';
+  graphInner.style.transformOrigin = 'top left';
+  graph.appendChild(graphInner);
+
+  // Scroll wheel zoom: scroll up = zoom in, scroll down = zoom out
+  graph.addEventListener('wheel', e => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? -0.1 : 0.1;
+    objectZoom = Math.max(0.3, Math.min(3, objectZoom + delta));
+    graphInner.style.transform = 'scale(' + objectZoom + ')';
+  }, { passive: false });
+
+  // SVG for link lines (behind cards)
+  const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgEl.setAttribute('width', OBJECT_W);
+  svgEl.setAttribute('height', OBJECT_H);
+  svgEl.classList.add('object-links');
+  graphInner.appendChild(svgEl);
+
+  function drawLinks() {
+    svgEl.innerHTML = '';
+    const drawn = new Set();
+    cards.forEach(card => {
+      (card.links || []).forEach(linkId => {
+        if (!visibleIds.has(linkId)) return;
+        const key = [card.id, linkId].sort().join('|');
+        if (drawn.has(key)) return;
+        drawn.add(key);
+        const p1 = objectPositions[card.id], p2 = objectPositions[linkId];
+        if (!p1 || !p2) return;
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', p1.x + 90);
+        line.setAttribute('y1', p1.y + 40);
+        line.setAttribute('x2', p2.x + 90);
+        line.setAttribute('y2', p2.y + 40);
+        line.setAttribute('stroke', 'var(--border)');
+        line.setAttribute('stroke-width', '1.5');
+        svgEl.appendChild(line);
+      });
+    });
+  }
+
+  // ---- Card elements ----
+  cards.forEach(card => {
+    const pos = objectPositions[card.id];
+    const el = document.createElement('div');
+    el.className = 'object-card';
+    el.style.left = pos.x + 'px';
+    el.style.top = pos.y + 'px';
+    el.style.borderLeftColor = cardColor(card);
+    el.dataset.cardId = card.id;
+
+    const title = document.createElement('div');
+    title.className = 'object-card-title';
+    title.textContent = '[' + card.id + '] ' + card.title;
+    el.appendChild(title);
+
+    const tags = (card.tags || []).map(tg => '#' + tg).join(' ');
+    if (tags) {
+      const tagEl = document.createElement('div');
+      tagEl.className = 'object-card-tags';
+      tagEl.textContent = tags;
+      el.appendChild(tagEl);
+    }
+
+    const affects = (card.affects || []).map(af => '@' + af).join(' ');
+    if (affects) {
+      const afEl = document.createElement('div');
+      afEl.className = 'object-card-affects';
+      afEl.textContent = affects;
+      el.appendChild(afEl);
+    }
+
+    // Click opens detail (but not after a drag)
+    let dragged = false;
+    el.addEventListener('click', () => { if (!dragged) openDetail(card.id); });
+
+    // ---- Drag to reposition ----
+    el.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const startX = e.clientX, startY = e.clientY;
+      const origX = pos.x, origY = pos.y;
+      dragged = false;
+
+      function onMove(ev) {
+        const dx = ev.clientX - startX, dy = ev.clientY - startY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) dragged = true;
+        pos.x = Math.max(0, Math.min(OBJECT_W - 180, origX + dx));
+        pos.y = Math.max(0, Math.min(OBJECT_H - 80, origY + dy));
+        el.style.left = pos.x + 'px';
+        el.style.top = pos.y + 'px';
+        drawLinks();
+      }
+      function onUp() {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+      }
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+
+    graphInner.appendChild(el);
+  });
+
+  drawLinks();
+  statsEl.appendChild(graph);
+
+  const hint = document.createElement('p');
+  hint.className = 'muted object-hint';
+  hint.textContent = t('stats-objects-hint');
+  statsEl.appendChild(hint);
+}
+
+// ---- Event delegation for card interactions ----
+// All card events are handled here via delegation on boardEl — no per-card
+// listeners. This eliminates O(N×8) listener creation on every render.
+
+boardEl.addEventListener('click', e => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  const id = card.dataset.id;
+
+  // Link chip: open the linked card instead of this one.
+  const linkChip = e.target.closest('.card-link[data-linked]');
+  if (linkChip) {
+    e.stopPropagation();
+    openDetail(linkChip.dataset.linked);
+    return;
+  }
+
+  // Checkbox: stop propagation so the detail dialog doesn't open.
+  if (e.target.closest('.card-select')) {
+    e.stopPropagation();
+    return;
+  }
+
+  // Action buttons: move left/right or delete.
+  const actionBtn = e.target.closest('[data-action]');
+  if (actionBtn) {
+    e.stopPropagation();
+    const action = actionBtn.dataset.action;
+    if (action === 'left') update(Board.shiftCard(state, id, -1));
+    else if (action === 'right') update(Board.shiftCard(state, id, 1));
+    else if (action === 'delete') update(Board.deleteCard(state, id));
+    return;
+  }
+
+  // Card body: open the detail dialog.
+  if (e.target.closest('.card-body')) {
+    openDetail(id);
+  }
+});
+
+boardEl.addEventListener('change', e => {
+  const tick = e.target.closest('.card-select');
+  if (!tick) return;
+  const card = tick.closest('.card');
+  const id = card.dataset.id;
+  if (tick.checked) selected.add(id); else selected.delete(id);
+  card.classList.toggle('selected', tick.checked);
+  renderSelectionStatus();
+});
+
+// Rope glow on hover — delegated via mouseover/mouseout with relatedTarget check.
+boardEl.addEventListener('mouseover', e => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  if (card.contains(e.relatedTarget)) return;   // still inside the same card
+  const id = card.dataset.id;
+  const c = state.cards[id];
+  if (c && (c.links || []).length) { hotCard = id; scheduleDrawRopes(); }
+});
+
+boardEl.addEventListener('mouseout', e => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  if (card.contains(e.relatedTarget)) return;   // still inside the same card
+  hotCard = null;
+  scheduleDrawRopes();
+});
+
 // ---- Drag & drop ----
 
 let dragId = null;
+let dragRects = null;   // cached bounding rects, computed once at dragstart
+let dropHeaderDate = null;  // date of group header being hovered, if any
 const indicator = document.createElement('li');
 indicator.className = 'drop-indicator';
 
 // The first rendered card (excluding the dragged one) that the pointer is above;
 // the actual insertion index is derived from real card ids at drop time.
+// Rects are cached at dragstart to avoid forced layout on every dragover.
 function dropIndex(list, y) {
   const cards = [...list.querySelectorAll('.card')].filter(el => el.dataset.id !== dragId);
-  const i = cards.findIndex(el => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  const i = cards.findIndex(el => {
+    const r = dragRects && dragRects[el.dataset.id] ? dragRects[el.dataset.id] : el.getBoundingClientRect();
+    return y < r.top + r.height / 2;
+  });
   return { before: cards[i] || null };
 }
 
@@ -844,6 +1244,9 @@ boardEl.addEventListener('dragstart', e => {
   const card = e.target.closest && e.target.closest('.card');
   if (!card) return;
   dragId = card.dataset.id;
+  // Cache all card rects once — layout is stable during a drag.
+  dragRects = {};
+  boardEl.querySelectorAll('.card').forEach(el => { dragRects[el.dataset.id] = el.getBoundingClientRect(); });
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', dragId);
   requestAnimationFrame(() => card.classList.add('dragging'));
@@ -856,6 +1259,20 @@ boardEl.addEventListener('dragover', e => {
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
   const list = column.querySelector('.cards');
+
+  // Check if the pointer is directly over a group header. If so, target that
+  // group: position the indicator right after the header and remember the date.
+  const elUnder = document.elementFromPoint(e.clientX, e.clientY);
+  const header = elUnder && elUnder.closest ? elUnder.closest('.group-header') : null;
+  if (header && list.contains(header)) {
+    dropHeaderDate = header.dataset.date || null;
+    // Insert indicator right after the header (before the first card of the group).
+    if (header.nextSibling) list.insertBefore(indicator, header.nextSibling);
+    else list.appendChild(indicator);
+    return;
+  }
+  dropHeaderDate = null;
+
   const { before } = dropIndex(list, e.clientY);
   if (before) list.insertBefore(indicator, before); else list.appendChild(indicator);
 });
@@ -868,15 +1285,58 @@ boardEl.addEventListener('drop', e => {
   const list = column.querySelector('.cards');
   const { before } = dropIndex(list, e.clientY);
   const col = state.columns.find(c => c.id === list.dataset.col);
+  const id = dragId;
+
+  // If a group header was hovered, drop at the start of that group.
+  let headerTargetId = null;
+  if (dropHeaderDate) {
+    // Find the first card in the column with this due date — that's the
+    // first card of the target group. Insert before it.
+    const firstInGroup = col.cardIds.find(cid => {
+      const c = state.cards[cid];
+      return c && c.due === dropHeaderDate && cid !== id;
+    });
+    if (firstInGroup) {
+      headerTargetId = firstInGroup;
+    }
+  }
+
   let index = col.cardIds.length;                    // 'end of column' = real end (moveCard clamps anyway)
-  if (before) {
+  if (headerTargetId) {
+    const bi = col.cardIds.indexOf(headerTargetId);
+    const di = col.cardIds.indexOf(id);
+    index = bi - (di > -1 && di < bi ? 1 : 0);
+  } else if (before) {
     const bi = col.cardIds.indexOf(before.dataset.id);
-    const di = col.cardIds.indexOf(dragId);
+    const di = col.cardIds.indexOf(id);
     index = bi - (di > -1 && di < bi ? 1 : 0);        // in-column reorder: anchor shifts when the dragged card is removed in front of it
   }
-  const id = dragId;
+
+  // Date rule: dropping into a date-grouped column ("doing"/Planning or
+  // "waiting"/On Hold) assigns the drop group's date — either the hovered
+  // group header's date, or the date of the card we drop before, or the last
+  // card when dropping at the end. If no group date is available (empty
+  // column or dropping after undated cards), today's date is used as fallback.
+  let dropDueDate;
+  if (col.id === 'doing' || col.id === 'waiting') {
+    const today = Board.isoDate(new Date());
+    if (dropHeaderDate) {
+      dropDueDate = dropHeaderDate;
+    } else if (before) {
+      const beforeCard = state.cards[before.dataset.id];
+      dropDueDate = beforeCard && beforeCard.due ? beforeCard.due : today;
+    } else {
+      const lastId = col.cardIds[col.cardIds.length - 1];
+      if (lastId && lastId !== id) {
+        const lastCard = state.cards[lastId];
+        dropDueDate = lastCard && lastCard.due ? lastCard.due : today;
+      } else {
+        dropDueDate = today;
+      }
+    }
+  }
   endDrag();
-  update(Board.moveCard(state, id, list.dataset.col, index));
+  update(Board.moveCard(state, id, list.dataset.col, index, dropDueDate));
 });
 
 boardEl.addEventListener('dragend', endDrag);
@@ -886,6 +1346,8 @@ boardEl.addEventListener('dragleave', e => {
 
 function endDrag() {
   dragId = null;
+  dragRects = null;
+  dropHeaderDate = null;
   indicator.remove();
   boardEl.querySelectorAll('.dragging').forEach(el => el.classList.remove('dragging'));
 }
@@ -939,8 +1401,15 @@ function drawRopes() {
   });
 }
 
-window.addEventListener('resize', drawRopes);
-window.addEventListener('scroll', drawRopes, true);   // capture: catches inner scrollers too
+// Throttle rope redraws to one per animation frame — prevents forced
+// synchronous layout on every scroll event.
+let ropesRaf = null;
+function scheduleDrawRopes() {
+  if (ropesRaf) return;
+  ropesRaf = requestAnimationFrame(() => { ropesRaf = null; drawRopes(); });
+}
+window.addEventListener('resize', scheduleDrawRopes);
+window.addEventListener('scroll', scheduleDrawRopes, true);   // capture: catches inner scrollers too
 
 // ---- Card detail modal ----
 
@@ -952,27 +1421,27 @@ const logListEl = document.getElementById('detail-log');
 
 // ---- Due-date calendar picker (opens below the due input) ----
 
-const dueInput = form.elements.due;
-const duePickerEl = document.getElementById('due-picker');
-const dueCalendarBtn = document.getElementById('due-calendar');
+const scriptDueInput = form.elements.due;
+const scriptDuePickerEl = document.getElementById('due-picker');
+const scriptDueCalendarBtn = document.getElementById('due-calendar');
 // Month shown by the picker; {y, m} with m 0-based. Starts at the card's due
 // date if it has one, otherwise at the current month.
-let dpView = null;
+let scriptDpView = null;
 
-function dpParse() {
+function scriptDpParse() {
   // Current field value → ISO, or today when empty/unparseable.
-  const iso = parseDueForm(dueInput.value);
+  const iso = parseDueForm(scriptDueInput.value);
   return iso || Board.isoDate(new Date());
 }
 
-function dpRender() {
+function scriptDpRender() {
   // Header: ‹ month-name year ›; localized month name and weekday headers via Intl.
   const loc = (I18n_.getLang() || 'de');
   const MN = new Intl.DateTimeFormat(loc, { month: 'long' });
   const WD = new Intl.DateTimeFormat(loc, { weekday: 'short' });
-  const first = new Date(dpView.y, dpView.m, 1);
+  const first = new Date(scriptDpView.y, scriptDpView.m, 1);
   const today = Board.isoDate(new Date());
-  const selected = parseDueForm(dueInput.value);
+  const selected = parseDueForm(scriptDueInput.value);
   const table = document.createElement('table');
   const head = document.createElement('tr');
   // Weekday headers SUNDAY-first: 2018-04-29 was a Sunday, so Apr 29 .. May 5 = So..Sa.
@@ -992,8 +1461,8 @@ function dpRender() {
     const tr = document.createElement('tr');
     let any = false;
     for (let c = 0; c < 7; c++, day++) {
-      const d = new Date(dpView.y, dpView.m, day);
-      const inMonth = d.getMonth() === dpView.m;
+      const d = new Date(scriptDpView.y, scriptDpView.m, day);
+      const inMonth = d.getMonth() === scriptDpView.m;
       const iso = Board.isoDate(d);
       const td = document.createElement('td');
       if (!inMonth) { td.className = 'dp-empty'; td.textContent = ''; tr.appendChild(td); continue; }
@@ -1005,9 +1474,9 @@ function dpRender() {
       if (iso === today) td.classList.add('dp-today');
       if (selected && iso === selected) td.classList.add('dp-selected');
       btn.addEventListener('click', () => {
-        dueInput.value = fmtDueForm(iso);
-        dpView = { y: d.getFullYear(), m: d.getMonth() };
-        duePickerEl.hidden = true;
+        scriptDueInput.value = fmtDueForm(iso);
+        scriptDpView = { y: d.getFullYear(), m: d.getMonth() };
+        scriptDuePickerEl.hidden = true;
       });
       td.appendChild(btn);
       tr.appendChild(td);
@@ -1020,10 +1489,10 @@ function dpRender() {
   headEl.className = 'dp-head';
   const prev = document.createElement('button'); prev.type = 'button'; prev.className = 'dp-nav'; prev.textContent = '‹';
   const next = document.createElement('button'); next.type = 'button'; next.className = 'dp-nav'; next.textContent = '›';
-  prev.addEventListener('click', () => { const m = (dpView.m + 11) % 12; const y = m === 11 ? dpView.y - 1 : dpView.y; dpView = { y, m }; dpRender(); });
-  next.addEventListener('click', () => { const m = (dpView.m + 1) % 12; const y = m === 0 ? dpView.y + 1 : dpView.y; dpView = { y, m }; dpRender(); });
+  prev.addEventListener('click', () => { const m = (scriptDpView.m + 11) % 12; const y = m === 11 ? scriptDpView.y - 1 : scriptDpView.y; scriptDpView = { y, m }; scriptDpRender(); });
+  next.addEventListener('click', () => { const m = (scriptDpView.m + 1) % 12; const y = m === 0 ? scriptDpView.y + 1 : scriptDpView.y; scriptDpView = { y, m }; scriptDpRender(); });
   const nameEl = document.createElement('span');
-  nameEl.textContent = MN.format(first) + ' ' + dpView.y;
+  nameEl.textContent = MN.format(first) + ' ' + scriptDpView.y;
   headEl.append(prev, nameEl, next);
   // Foot: quick buttons "today" + "clear"
   const footEl = document.createElement('div');
@@ -1032,34 +1501,35 @@ function dpRender() {
   const clearBtn = document.createElement('button'); clearBtn.type = 'button'; clearBtn.textContent = t('due-picker-clear');
   todayBtn.addEventListener('click', () => {
     const now = new Date();
-    dueInput.value = fmtDueForm(Board.isoDate(now));
-    dpView = { y: now.getFullYear(), m: now.getMonth() };
-    duePickerEl.hidden = true;
+    scriptDueInput.value = fmtDueForm(Board.isoDate(now));
+    scriptDpView = { y: now.getFullYear(), m: now.getMonth() };
+    scriptDuePickerEl.hidden = true;
   });
-  clearBtn.addEventListener('click', () => { dueInput.value = ''; duePickerEl.hidden = true; });
+  clearBtn.addEventListener('click', () => { scriptDueInput.value = ''; scriptDuePickerEl.hidden = true; });
   footEl.append(todayBtn, clearBtn);
   // Assemble: replace inner content wholesale (safe: no listeners to leak)
-  duePickerEl.innerHTML = '';
-  duePickerEl.append(headEl, table, footEl);
+  scriptDuePickerEl.innerHTML = '';
+  scriptDuePickerEl.append(headEl, table, footEl);
 }
 
 function dpOpen() {
-  const base = dpParse();
-  dpView = { y: +base.slice(0, 4), m: +base.slice(5, 7) - 1 };
-  dpRender();
-  duePickerEl.hidden = false;
+  const base = scriptDpParse();
+  scriptDpView = { y: +base.slice(0, 4), m: +base.slice(5, 7) - 1 };
+  scriptDpRender();
+  scriptDuePickerEl.hidden = false;
 }
 
-dueCalendarBtn.addEventListener('click', e => {
+scriptDueCalendarBtn.addEventListener('click', e => {
   e.preventDefault();
-  if (duePickerEl.hidden) dpOpen(); else duePickerEl.hidden = true;
+  if (scriptDuePickerEl.hidden) dpOpen(); else scriptDuePickerEl.hidden = true;
 });
 // Typing closes the picker: the field is the single source of truth.
-dueInput.addEventListener('input', () => { duePickerEl.hidden = true; });
+scriptDueInput.addEventListener('input', () => { scriptDuePickerEl.hidden = true; });
 const mdToolbar = document.getElementById('md-toolbar');
-const mdTools = document.getElementById('md-tools');
-const mdCopy = document.getElementById('md-copy')
-let editingId = null;
+const scriptMdTools = document.getElementById('md-tools');
+const scriptMdCopy = document.getElementById('md-copy');
+let scriptEditingId = null;
+let descEditing = false;
 
 // Copy the RENDERED description to the clipboard.
 // PRIMARY: a native selection copy — byte-for-byte what Ctrl+C does, and the
@@ -1094,17 +1564,23 @@ function refreshPreview() {
   previewEl.innerHTML = descArea.value ? mdToHtml(descArea.value) : '';
 }
 
+// Debounced preview refresh for the input event — avoids re-rendering the
+// markdown on every keystroke. 150ms after typing stops.
+let previewTimer = null;
+function refreshPreviewDebounced() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshPreview, 150);
+}
+
 // Switch the description block between render and edit mode.
 // focusTextarea: grab focus into the textarea (USER-initiated switches only,
 // e.g. clicking the preview). Programmatic switches (dialog open, blur
 // restore) must NEVER steal focus — otherwise they fight with title.focus()
 // and every other field in the dialog (focus war on empty descriptions).
 function setDescMode(edit, focusTextarea = true) {
-  const mdTools = document.getElementById('md-tools');
-  if (mdCopy) mdCopy.hidden = edit;   // visible in render mode only
+  if (scriptMdCopy) scriptMdCopy.hidden = edit;   // visible in render mode only
   // An empty description renders nothing — keep the textarea usable instead.
   if (!edit && !descArea.value.trim()) edit = true;
-  descEditing = edit;
   descEditing = edit;
   // Height parity between edit and render views: adopt the textarea's CURRENT
   // height (including manual resizes) as the preview's max-height BEFORE the
@@ -1114,8 +1590,8 @@ function setDescMode(edit, focusTextarea = true) {
   previewEl.hidden = edit;
   if (mdToolbar) {
     mdToolbar.hidden = false;                            // container always participates in layout
-    if (mdTools) mdTools.classList.toggle('ghosted', !edit);  // format buttons: edit mode only
-    if (mdCopy) mdCopy.hidden = edit;                    // copy button: render mode only
+    if (scriptMdTools) scriptMdTools.classList.toggle('ghosted', !edit);  // format buttons: edit mode only
+    if (scriptMdCopy) scriptMdCopy.hidden = edit;                    // copy button: render mode only
   }
   if (edit) {
     if (focusTextarea) {
@@ -1128,22 +1604,6 @@ function setDescMode(edit, focusTextarea = true) {
     refreshPreview();
   }
 }
-
-// Copy the RENDERED description as rich text (text/html) plus the raw
-// markdown as text/plain fallback. Clipboard API needs a click-triggered
-// secure context; file:// counts as one in Chromium browsers.
-document.getElementById('md-copy').addEventListener('click', async () => {
-  const html = previewEl.innerHTML;               // freshly rendered in render mode
-  try {
-    await navigator.clipboard.write([new ClipboardItem({
-      'text/html':  new Blob([html], { type: 'text/html' }),
-      'text/plain': new Blob([descArea.value], { type: 'text/plain' }),
-    })]);
-  } catch (e) {
-    // Older browser or denied permission: degrade to plain text instead of failing silently.
-    try { await navigator.clipboard.writeText(descArea.value); } catch (e2) { /* clipboard unavailable */ }
-  }
-});
 
 // Leaving the textarea (tab away, click into another field, Save, …) restores
 // the render view. Checked asynchronously: if the focus merely moved (e.g. into
@@ -1160,7 +1620,112 @@ descArea.addEventListener('blur', () => {
 });
 
 // Live preview while typing (the textarea is the source of truth either way).
-descArea.addEventListener('input', refreshPreview);
+descArea.addEventListener('input', refreshPreviewDebounced);
+
+// ---- Auto-continue lists on Enter ----
+// When the cursor is on a list line (checkbox, bullet, or numbered) and the
+// user presses Enter, insert a new line with the same marker. Pressing Enter
+// on an EMPTY list item (just the marker, no text) ends the list: the marker
+// is removed and a plain newline is inserted instead.
+descArea.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  const pos = descArea.selectionStart;
+  if (pos !== descArea.selectionEnd) return;  // only when no text is selected
+  const val = descArea.value;
+  const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+  const lineEnd = val.indexOf('\n', pos);
+  const line = val.slice(lineStart, lineEnd === -1 ? val.length : lineEnd);
+  const before = val.slice(lineStart, pos);   // text from line start to cursor
+
+  // Match list markers: checkbox (- [ ] / - [x]), bullet (- /* +), numbered (1. / 1))
+  const taskMatch = before.match(/^(\s*[-*+]\s+\[(?: |x|X)?\]\s+)(.*)$/);
+  const bulletMatch = before.match(/^(\s*[-*+]\s+)(.*)$/);
+  const numMatch = before.match(/^(\s*\d+[.)]\s+)(.*)$/);
+
+  let marker = null;
+  if (taskMatch) marker = taskMatch[1];
+  else if (bulletMatch) marker = bulletMatch[1];
+  else if (numMatch) {
+    // For numbered lists, increment the number
+    const m = numMatch[1].match(/^(\s*)(\d+)([.)]\s+)$/);
+    if (m) marker = m[1] + (parseInt(m[2], 10) + 1) + m[3];
+  }
+
+  if (!marker) return;  // not a list line, let the default happen
+
+  e.preventDefault();
+  const rest = before.slice(marker.length);
+
+  if (!rest.trim()) {
+    // Empty list item: remove the marker, insert plain newline (end list)
+    descArea.value = val.slice(0, lineStart) + val.slice(lineEnd === -1 ? val.length : lineEnd + 1);
+    const newPos = lineStart;
+    descArea.setSelectionRange(newPos, newPos);
+  } else {
+    // Continue the list: insert newline + same marker
+    const insert = '\n' + marker;
+    descArea.value = val.slice(0, pos) + insert + val.slice(pos);
+    const newPos = pos + insert.length;
+    descArea.setSelectionRange(newPos, newPos);
+  }
+  refreshPreviewDebounced();
+});
+
+// ---- Paste image (screenshot) into markdown ----
+// When the user pastes an image (e.g. a screenshot from the clipboard), scale
+// it down to a reasonable size (max 800px on the longer side) via canvas,
+// then insert ![image](data:...) at the cursor position. Scaling keeps both
+// the display size and the localStorage footprint manageable.
+// The data URL is stored in localStorage as part of the card description and
+// travels with JSON export/import like any other text.
+const MAX_IMAGE_DIM = 800;
+
+descArea.addEventListener('paste', e => {
+  const items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type && item.type.startsWith('image/')) {
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (!file) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          let { width, height } = img;
+          const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(width, height));
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+
+          let dataUrl;
+          if (scale < 1) {
+            // Scale down via canvas
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            dataUrl = canvas.toDataURL('image/png');
+          } else {
+            dataUrl = reader.result;  // already small enough, use as-is
+          }
+
+          const pos = descArea.selectionStart;
+          const val = descArea.value;
+          const alt = 'image';
+          const ins = '![' + alt + '](' + dataUrl + ')';
+          descArea.value = val.slice(0, pos) + ins + val.slice(descArea.selectionEnd);
+          const newPos = pos + ins.length;
+          descArea.setSelectionRange(newPos, newPos);
+          refreshPreview();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+      return;  // only handle the first image
+    }
+  }
+});
 
 // ---- Markdown toolbar: formatting buttons above the description textarea ----
 // Actions operate on the textarea's current selection. All button clicks go
@@ -1201,11 +1766,49 @@ function mdWrap(pre, post) {
   refreshPreview();
 }
 
+// Wrap the selection (or insert an empty block) in a fenced code block:
+// ```\n...selection...\n```. The caret ends up inside the block.
+function mdCodeBlock() {
+  const [s, e] = mdSel();
+  const val = descArea.value;
+  const sel = val.slice(s, e);
+  const before = val.slice(0, s), after = val.slice(e);
+  const fence = '```\n';
+  const close = '\n```';
+  let caret;
+  if (sel) {
+    descArea.value = before + fence + sel + close + after;
+    caret = s + fence.length + sel.length + 1;  // start of the closing fence
+  } else {
+    descArea.value = before + fence + close + after;
+    caret = s + fence.length;                    // inside the empty block
+  }
+  descArea.setSelectionRange(caret, caret);
+  refreshPreview();
+}
+
+// Insert a date marker line: ---- DD.MM.YYYY HH:MM ----...----
+// The cursor ends up on a fresh line below the marker, ready for typing.
+function mdDateStamp() {
+  const [s, e] = mdSel();
+  const val = descArea.value;
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const dateStr = pad(now.getDate()) + '.' + pad(now.getMonth() + 1) + '.' + now.getFullYear();
+  const timeStr = pad(now.getHours()) + ':' + pad(now.getMinutes());
+  const marker = '---- ' + dateStr + ' ' + timeStr + ' ' + '-'.repeat(40);
+  const ins = marker + '\n';
+  descArea.value = val.slice(0, s) + ins + val.slice(e);
+  const newPos = s + ins.length;
+  descArea.setSelectionRange(newPos, newPos);
+  refreshPreview();
+}
+
 // Line-prefix actions (h1/h2/h3, bullet list, task list): applied to every
 // line touched by the selection. A line that already carries the SAME prefix
 // loses it; any other prefix is REPLACED (e.g. task -> bullet).
-const MD_PREFIXES = { h1: '# ', h2: '## ', h3: '### ', ul: '- ', task: '- [ ] ' };
-const MD_PREFIX_RE = /^(#{1,3}\s+|[-*]\s+\[(?: |x|X)\]\s+|[-*]\s+)?/;
+const scriptMdPrefixes = { h1: '# ', h2: '## ', h3: '### ', ul: '- ', task: '- [ ] ' };
+const scriptMdPrefixRe = /^(#{1,3}\s+|[-*]\s+\[(?: |x|X)\]\s+|[-*]\s+)?/;
 
 function mdPrefix(kind) {
   const [s, e] = mdSel();
@@ -1213,9 +1816,9 @@ function mdPrefix(kind) {
   const ls = val.lastIndexOf('\n', s - 1) + 1;       // start of the first line
   let le = val.indexOf('\n', Math.max(ls, e));        // end of the last line
   if (le === -1) le = val.length;
-  const want = MD_PREFIXES[kind];
+  const want = scriptMdPrefixes[kind];
   const text = val.slice(ls, le).split('\n').map(line => {
-    const m = line.match(MD_PREFIX_RE);
+    const m = line.match(scriptMdPrefixRe);
     const cur = m && m[1] ? m[1] : '';
     const body = line.slice(cur.length);
     return cur === want ? body : want + body;         // same prefix -> toggle off
@@ -1238,6 +1841,79 @@ function mdInsert(isImage) {
   refreshPreview();
 }
 
+// ---- Card link search in the markdown toolbar ----
+// A textbox in the toolbar lets the user search for another card by ID or
+// title. Matching cards appear in a dropdown below the toolbar; selecting one
+// inserts a markdown deep link [Title](index.html?detail-id=cardId) at the
+// textarea cursor position.
+const mdCardLinkSearch = document.getElementById('md-cardlink-search');
+const mdCardLinkList = document.getElementById('md-cardlink-list');
+
+function renderMdCardLinkList(query) {
+  const q = query.trim().toLowerCase();
+  const candidates = Object.values(state.cards).filter(c => c.id !== scriptEditingId);
+  const hits = !q ? [] : candidates.filter(c => {
+    const hay = '[' + c.id + '] ' + c.title;
+    return Board.fuzzyMatch(query, hay) !== null || hay.toLowerCase().includes(q);
+  });
+  mdCardLinkList.innerHTML = '';
+  if (!q) { mdCardLinkList.hidden = true; return; }
+  if (!hits.length) {
+    mdCardLinkList.textContent = t('link-no-hits');
+    mdCardLinkList.hidden = false;
+    return;
+  }
+  hits.forEach(c => {
+    const item = document.createElement('div');
+    item.className = 'lp-item';
+    item.textContent = '[' + c.id + '] ' + c.title;
+    item.addEventListener('mousedown', e => {
+      e.preventDefault();
+      insertMdCardLink(c);
+      mdCardLinkSearch.value = '';
+      mdCardLinkList.hidden = true;
+      descArea.focus();
+    });
+    mdCardLinkList.appendChild(item);
+  });
+  mdCardLinkList.hidden = false;
+}
+
+function insertMdCardLink(card) {
+  const [s, e] = mdSel();
+  const val = descArea.value;
+  const selected = val.slice(s, e);
+  const label = selected || card.title;
+  const ins = '[' + label + '](index.html?detail-id=' + card.id + ')';
+  descArea.value = val.slice(0, s) + ins + val.slice(e);
+  const newPos = s + ins.length;
+  descArea.setSelectionRange(newPos, newPos);
+  refreshPreview();
+}
+
+mdCardLinkSearch.addEventListener('input', () => renderMdCardLinkList(mdCardLinkSearch.value));
+mdCardLinkSearch.addEventListener('focus', () => renderMdCardLinkList(mdCardLinkSearch.value));
+mdCardLinkSearch.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    mdCardLinkSearch.value = '';
+    mdCardLinkList.hidden = true;
+    descArea.focus();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const first = mdCardLinkList.querySelector('.lp-item');
+    if (first) first.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  }
+});
+mdCardLinkSearch.addEventListener('blur', () => {
+  setTimeout(() => {
+    if (!mdCardLinkList.contains(document.activeElement)
+        && document.activeElement !== mdCardLinkSearch) {
+      mdCardLinkList.hidden = true;
+    }
+  }, 0);
+});
+
 // mousedown on a toolbar button must NOT steal focus from the textarea.
 mdToolbar.addEventListener('mousedown', e => {
   if (e.target.closest('button[data-md]')) e.preventDefault();
@@ -1251,6 +1927,9 @@ mdToolbar.addEventListener('click', e => {
     case 'bold': mdWrap('**', '**', 'Text'); break;
     case 'italic': mdWrap('*', '*', 'Text'); break;
     case 'underline': mdWrap('_', '_', 'Text'); break;
+    case 'code': mdWrap('`', '`'); break;
+    case 'codeblock': mdCodeBlock(); break;
+    case 'datestamp': mdDateStamp(); break;
     case 'link': mdInsert(false); break;
     case 'img': mdInsert(true); break;
   }
@@ -1282,7 +1961,7 @@ function renderHistory(card) {
 function openDetail(id) {
   const card = state.cards[id];
   if (!card) return;
-  editingId = id;
+  scriptEditingId = id;
   setDetailParam(id);
   form.elements.title.value = card.title;
   descArea.value = card.description || '';
@@ -1295,7 +1974,7 @@ function openDetail(id) {
   const col = state.columns[Board.findColumnIndex(state, id)];
   document.getElementById('detail-col').textContent = col ? t('detail-in', col.title) : '';
   linkDraft = [...(card.links || [])];
-  linkSearch.value = '';
+  scriptLinkSearch.value = '';
   renderLinkChips();
   document.getElementById('link-list').hidden = true;
   renderHistory(card);                          // populate the history section
@@ -1305,8 +1984,8 @@ function openDetail(id) {
 }
 
 function mdToHtml(src) {
-  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-                   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+  const esc = s => s.replace(/[&<>"]/g, c => ESC_MAP[c]);
   const inline = s => {
     // Stash rendered <img> AND <a> tags BEFORE the other rules run: their
     // src/href may contain characters (_/*`...) that bold/italic/underline
@@ -1314,13 +1993,17 @@ function mdToHtml(src) {
     const keep = [];
     const stash = html => { keep.push(html); return '\x00K' + (keep.length - 1) + '\x00'; };
     s = s
-      .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
+      .replace(/!\[([^\]]*)\]\(((?:https?:\/\/|data:image\/)[^\s)]+)\)/g,
         (m, alt, url) => stash('<img src="' + url + '" alt="' + alt + '">'))
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-        (m, txt, url) => stash('<a href="' + url + '" target="_blank" rel="noopener">' + txt + '</a>'))
+      .replace(/\[([^\]]+)\]\(((?:https?:\/\/|index\.html\?detail-id=|\?detail-id=)[^\s)]+)\)/g,
+        (m, txt, url) => {
+          const isInternal = url.startsWith('index.html?') || url.startsWith('?detail-id=');
+          const target = isInternal ? '' : ' target="_blank" rel="noopener"';
+          return stash('<a href="' + url + '"' + target + '>' + txt + '</a>');
+        })
       .replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g, '$1<u>$2</u>');
     // Restore the stashed tags – their URLs are now untouchable.
     return s.replace(/\x00K(\d+)\x00/g, (m, i) => keep[+i]);
@@ -1329,11 +2012,33 @@ function mdToHtml(src) {
   const out = [];
   let list = null, para = [];
   let taskNo = 0;
+  let inCodeBlock = false;
+  let codeBlockLines = [];
   const closeList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
   const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
 
   lines.forEach(raw => {
     const l = raw.trimEnd();
+
+    // Code block fence (```) — toggles code block mode
+    if (l.match(/^```/)) {
+      flushPara(); closeList();
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        codeBlockLines = [];
+      } else {
+        inCodeBlock = false;
+        out.push('<pre><code>' + codeBlockLines.join('\n') + '</code></pre>');
+        codeBlockLines = [];
+      }
+      return;
+    }
+
+    // Inside a code block: collect raw lines, no formatting
+    if (inCodeBlock) {
+      codeBlockLines.push(raw);
+      return;
+    }
 
     const h = l.match(/^(#{1,3})\s+(.*)/);
     if (h) {
@@ -1364,6 +2069,10 @@ function mdToHtml(src) {
       closeList(); para.push(l);
     }
   });
+  // Close any unclosed code block
+  if (inCodeBlock) {
+    out.push('<pre><code>' + codeBlockLines.join('\n') + '</code></pre>');
+  }
   flushPara(); closeList();
   return out.join('\n').replace(/(?:\s|<br>)+$/, '');   // trim trailing blank lines from the end
 }
@@ -1381,7 +2090,7 @@ function toggleTaskInSrc(src, n) {
 let linkDraft = []; // chosen card ids while the dialog is open
 
 function linkCandidates() {
-  return Object.values(state.cards).filter(c => c.id !== editingId);
+  return Object.values(state.cards).filter(c => c.id !== scriptEditingId);
 }
 
 // Filter candidates by query: fuzzy match (Board.fuzzyMatch) over "[id] title",
@@ -1439,26 +2148,26 @@ function renderLinkList(query) {
   list.hidden = false;
 }
 
-const linkSearch = document.getElementById('link-search');
-linkSearch.addEventListener('input', () => renderLinkList(linkSearch.value));
-linkSearch.addEventListener('focus', () => renderLinkList(linkSearch.value));
-linkSearch.addEventListener('blur', () => { document.getElementById('link-list').hidden = true; });
-linkSearch.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { linkSearch.value = ''; document.getElementById('link-list').hidden = true; }
+const scriptLinkSearch = document.getElementById('link-search');
+scriptLinkSearch.addEventListener('input', () => renderLinkList(scriptLinkSearch.value));
+scriptLinkSearch.addEventListener('focus', () => renderLinkList(scriptLinkSearch.value));
+scriptLinkSearch.addEventListener('blur', () => { document.getElementById('link-list').hidden = true; });
+scriptLinkSearch.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { scriptLinkSearch.value = ''; document.getElementById('link-list').hidden = true; }
   else if (e.key === 'Enter') {
     e.preventDefault();                       // never submit the dialog from the picker
-    const first = linkFiltered(linkSearch.value)[0];
+    const first = linkFiltered(scriptLinkSearch.value)[0];
     if (first) {
       if (!linkDraft.includes(first.id)) linkDraft.push(first.id);
       renderLinkChips();
     }
-    linkSearch.value = '';
+    scriptLinkSearch.value = '';
     renderLinkList('');
   }
 });
 document.getElementById('link-confirm').addEventListener('click', () => {
   document.getElementById('link-list').hidden = true;
-  linkSearch.blur();
+  scriptLinkSearch.blur();
 });
 
 // Clicking the render view swaps to the raw textarea — with three exceptions
@@ -1476,26 +2185,88 @@ previewEl.addEventListener('click', e => {
   setDescMode(true);
 });
 
+// ---- Tag/Affects suggestion dropdowns ----
+// Like the link picker: a dropdown opens below the input, filtered by the
+// current token (text after the last comma). Clicking a suggestion replaces
+// the current token. Free text entry is always allowed.
+
+function setupSuggest(input, dropdown, getAll) {
+  let cached = null;   // computed once on focus, reused for input filtering
+
+  function currentToken() {
+    const val = input.value;
+    const lastComma = val.lastIndexOf(',');
+    return (lastComma >= 0 ? val.slice(lastComma + 1) : val).trim().toLowerCase();
+  }
+
+  function renderSuggest() {
+    const token = currentToken();
+    const existing = input.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    const matches = cached.filter(v =>
+      !existing.includes(v.toLowerCase()) &&
+      (!token || v.toLowerCase().includes(token))
+    );
+    dropdown.innerHTML = '';
+    if (!matches.length) { dropdown.hidden = true; return; }
+    matches.forEach(v => {
+      const item = document.createElement('div');
+      item.className = 'suggest-item';
+      item.textContent = v;
+      item.addEventListener('mousedown', e => {
+        e.preventDefault();
+        const val = input.value;
+        const lastComma = val.lastIndexOf(',');
+        const before = lastComma >= 0 ? val.slice(0, lastComma + 1) + ' ' : '';
+        input.value = before + v;
+        dropdown.hidden = true;
+        input.focus();
+      });
+      dropdown.appendChild(item);
+    });
+    dropdown.hidden = false;
+  }
+
+  input.addEventListener('input', renderSuggest);
+  input.addEventListener('focus', () => { cached = getAll(); renderSuggest(); });
+  input.addEventListener('blur', () => setTimeout(() => { dropdown.hidden = true; }, 0));
+}
+
+setupSuggest(form.elements.tags, document.getElementById('tags-suggest'), () => Board.allTags(state));
+setupSuggest(form.elements.affects, document.getElementById('affects-suggest'), () => Board.allAffects(state));
+
 form.addEventListener('submit', e => {
   e.preventDefault();
-  if (editingId) {
-    let next = Board.updateCard(state, editingId, {
+  if (scriptEditingId) {
+    const card = state.cards[scriptEditingId];
+    const fromCol = state.columns[Board.findColumnIndex(state, scriptEditingId)];
+    const newDue = parseDueForm(form.elements.due.value);   // form shows DD.MM.YYYY, model stores ISO
+    const dueChanged = newDue !== (card.due || '');
+    const movedToDoing = fromCol && fromCol.id === 'todo' && newDue;
+    let next = Board.updateCard(state, scriptEditingId, {
       title: form.elements.title.value,
       description: descArea.value,
       priority: form.elements.priority.value,
-      due: parseDueForm(form.elements.due.value),   // form shows DD.MM.YYYY, model stores ISO
+      due: newDue,
       tags: form.elements.tags.value,
       affects: form.elements.affects.value,
     });
-    next = Board.setLinks(next, editingId, linkDraft);   // symmetric: updates BOTH ends
-    update(next);
+    next = Board.setLinks(next, scriptEditingId, linkDraft);   // symmetric: updates BOTH ends
+    // Date rule: a todo card that gets a due date moves to "doing" (Planned).
+    if (movedToDoing) {
+      const doingCol = next.columns.find(c => c.id === 'doing');
+      if (doingCol) {
+        next = Board.moveCard(next, scriptEditingId, 'doing', doingCol.cardIds.length);
+      }
+    }
+    // Skip the O(N log N) column sort when only non-structural fields changed.
+    update(next, dueChanged || movedToDoing);
   }
   dialog.close();
 });
 
 document.getElementById('detail-cancel').addEventListener('click', () => dialog.close());
 document.getElementById('detail-delete').addEventListener('click', () => {
-  if (editingId && confirm(t('confirm-delete-card'))) update(Board.deleteCard(state, editingId));
+  if (scriptEditingId && confirm(t('confirm-delete-card'))) update(Board.deleteCard(state, scriptEditingId));
   dialog.close();
 });
 
@@ -1506,21 +2277,23 @@ document.getElementById('detail-delete').addEventListener('click', () => {
 // (Native Escape still closes the dialog; that is documented in the shortcuts
 // help and intentionally kept.)
 
-dialog.addEventListener('close', () => { editingId = null; setDetailParam(null); duePickerEl.hidden = true; });
+dialog.addEventListener('close', () => { scriptEditingId = null; setDetailParam(null); scriptDuePickerEl.hidden = true; });
 
-// ---- Startup: translate the static markup, then render the board ----
-applyI18n();
-renderLangSelect();
-render();
+// ---- Startup: resolve language, then translate and render ----
+I18n_.setLang(I18n_.detectLang(null, localStorage)).then(() => {
+  document.documentElement.lang = I18n_.getLang();
+  applyI18n();
+  renderLangSelect();
+  render();
 
-// Auto-promote stale cards on first open (single undoable sweep, see autoPromote).
-autoPromote();
+  // Auto-promote stale cards on first open (single undoable sweep, see autoPromote).
+  autoPromote();
 
-// ---- Deep-link startup: open the linked card after the initial render ----
-(function openFromLink() {
+  // ---- Deep-link startup: open the linked card after the initial render ----
   const wanted = detailParam();
-  if (!wanted) return;
-  const id = state.cards[wanted] ? wanted : (state.cards['c' + wanted] ? 'c' + wanted : null);
-  if (id) openDetail(id);
-  else console.warn(t('console-deep-link-missing', [wanted, boardName()]));
-})();
+  if (wanted) {
+    const id = state.cards[wanted] ? wanted : (state.cards['c' + wanted] ? 'c' + wanted : null);
+    if (id) openDetail(id);
+    else console.warn(t('console-deep-link-missing', [wanted, boardName()]));
+  }
+});

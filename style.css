@@ -45,14 +45,14 @@
 @font-face {
   font-family: "JetBrains Mono";
   src: local("JetBrains Mono"),
-  url("fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  url("style/fonts/JetBrainsMono-Regular.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
   font-family: "JetBrains Mono";
   src: local("JetBrains Mono Bold"),
-  url("fonts/JetBrainsMono-Bold.woff2") format("woff2");
+  url("style/fonts/JetBrainsMono-Bold.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }
@@ -115,7 +115,24 @@ mark { background: #ffe27a; color: #1d2130; border-radius: 0; }
 
 /* Horizontal spacing between columns comes from the grid gap alone (20px);
    margins stay vertical-only so top/bottom breathing room is unchanged. */
-.column { background: var(--panel); border-radius: 0; padding: 30px; margin: 30px 0; box-shadow: 4px 4px 10px var(--panel-glow); }
+.column {
+  background: var(--panel);
+  border-radius: 0;
+  padding: 30px;
+  margin: 30px 0;
+  box-shadow: 4px 4px 10px var(--panel-glow);
+}
+
+
+
+.group-header {
+  background: none;
+  color: white;
+}
+ .group-header-blue { color: orange; }
+.group-header-over-wip { color: red !important; font-weight: bold; }
+
+
 .column h2 { display: flex; justify-content: space-between; margin: 0 0 10px; font-size: 1rem; }
 .count { color: var(--muted); font-weight: normal; }
 .column.over-wip { box-shadow: 0 0 0 2px var(--danger) inset; }
@@ -204,6 +221,9 @@ button.danger { color: var(--danger); border-color: var(--danger); padding: 6px 
 .md p { margin: 0; }
 .md ul, .md ol { margin: 0; padding-left: 20px; }
 .md code { background: var(--panel); border-radius: 0; padding: 0 4px; font-size: .85em; }
+.md pre { background: var(--panel); border: 1px solid var(--border); border-radius: 0;
+  padding: 8px; margin: 4px 0; overflow-x: auto; }
+.md pre code { background: none; padding: 0; font-size: .85em; display: block; white-space: pre; }
 .md a { color: var(--accent); }
 /* Rendered images: stay inside the preview, shrink gracefully. */
 .md img { max-width: 100%; border-radius: 0; margin: 4px 0; }
@@ -241,6 +261,35 @@ button.danger { color: var(--danger); border-color: var(--danger); padding: 6px 
 .chart .lbl { fill: var(--muted); }
 .wip-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
 .wip-row input { width: 80px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 0; padding: 4px 8px; }
+
+/* ---- Stats sub-views: tabs, network graph, tag groups ---- */
+.stats-tabs { grid-column: 1 / -1; display: flex; gap: 4px; }
+.stats-tab { font: inherit; font-size: .9rem; padding: 6px 16px; cursor: pointer;
+  background: var(--panel); color: var(--muted); border: 1px solid var(--border); border-radius: 0; }
+.stats-tab.active { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.stats-tab:hover:not(.active) { border-color: var(--accent); }
+
+/* ---- Object view (draggable cards graph) ---- */
+.object-controls { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-start; }
+.object-filter { font: inherit; font-size: .9rem; padding: 6px 10px; width: 200px; flex-shrink: 0;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 0; }
+.object-color-select { font: inherit; font-size: .9rem; padding: 6px 10px;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 0; }
+.object-graph { grid-column: 1 / -1; position: relative; overflow: hidden; width: 100%;
+  background: var(--card); border: 1px solid var(--border); border-radius: 0; }
+.object-graph-inner { position: relative; transform-origin: top left; }
+.object-hint { grid-column: 1 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.object-links { position: absolute; top: 0; left: 0; pointer-events: none; }
+.object-card { position: absolute; width: 180px; min-height: 60px; box-sizing: border-box;
+  background: var(--bg); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  border-radius: 4px; padding: 6px 8px; cursor: grab; user-select: none; }
+.object-card:active { cursor: grabbing; }
+.object-card-title { font-size: .8rem; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-card-tags { font-size: .7rem; color: var(--accent); margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-card-affects { font-size: .7rem; color: var(--muted); margin-top: 1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- Shortcuts help ---- */
 
@@ -300,6 +349,19 @@ kbd { font: .8rem ui-monospace, Consolas, monospace; background: var(--bg); bord
 #link-chips .card-link { overflow-wrap: anywhere; }
 .lp-row { display: flex; gap: 6px; }
 .lp-row input { flex: 1; min-width: 0; }
+
+/* ---- Markdown card link search (textbox in toolbar + dropdown) ---- */
+#md-cardlink-search { font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 0; padding: 2px 6px;
+  width: 140px; font-size: .85em; }
+
+/* ---- Tag/Affects suggestion dropdown ---- */
+.suggest-field { position: relative; }
+.suggest-dropdown { position: absolute; top: 100%; left: 0; right: 0; z-index: 10;
+  max-height: 180px; overflow-y: auto; background: var(--card);
+  border: 1px solid var(--border); border-radius: 0; padding: 4px; }
+.suggest-item { padding: 6px 8px; cursor: pointer; border-radius: 0; overflow-wrap: anywhere; }
+.suggest-item:hover { background: var(--panel); }
 
 /* ---- Visual ropes: gray BEHIND cards, glowing ones IN FRONT ---- */
 

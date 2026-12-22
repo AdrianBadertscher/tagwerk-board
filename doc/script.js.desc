@@ -1,0 +1,1 @@
+Main application entry point. Initializes the board, handles routing, applies i18n, sets up event listeners for toolbar, drag-and-drop, etc. Manages overall application state and coordinates between modules.

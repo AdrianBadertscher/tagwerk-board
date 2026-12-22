@@ -1,0 +1,1 @@
+Core board logic module. Manages columns, cards, WIP limits, due dates, sorting, and board state transitions. Provides functions for adding, moving, and updating cards, as well as board statistics.

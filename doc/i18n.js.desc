@@ -1,0 +1,1 @@
+Internationalization module. Loads translations, provides t() function for localized strings, supports language selection and persistence. Bootstraps i18n before rendering and applies translations to static and dynamic elements.

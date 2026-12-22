@@ -3,7 +3,7 @@
   const COLUMNS = [
     { id: 'waiting', title: 'On Hold' },
     { id: 'todo', title: 'To Do' },
-    { id: 'doing', title: 'Doing' },
+    { id: 'doing', title: 'Planning' },
     { id: 'done', title: 'Done' },
   ];
 
@@ -11,7 +11,7 @@
   const LOG_LIMIT = 30;
 
   function createBoard() {
-    return { columns: COLUMNS.map(c => ({ id: c.id, title: c.title, cardIds: [] })), cards: {}, nextId: 1 };
+    return { columns: COLUMNS.map(c => ({ id: c.id, title: c.title, cardIds: [] })), cards: {}, nextId: 1, plannedWipLimit: 0 };
   }
 
   function addCard(state, title, colId = 'todo') {
@@ -61,12 +61,28 @@
   }
 
   // Move a card by `delta` columns (-1 = left, +1 = right); appended to the end of the target column.
+  // Date rules:
+  //   - Moving TO "todo": due date is cleared.
+  //   - Moving TO "waiting" (On Hold): requires a due date; move is rejected otherwise.
+  //   - Moving TO "doing" (Planning) without a due date: today's date is assigned.
   function shiftCard(state, cardId, delta) {
     const from = findColumnIndex(state, cardId);
     const to = from + delta;
     if (from < 0 || to < 0 || to >= state.columns.length) return state;
+    const targetCol = state.columns[to];
+    const card = state.cards[cardId];
+    // On Hold requires a due date.
+    if (targetCol.id === 'waiting' && !card.due) return state;
     const cards = { ...state.cards };
-    addLog(cards, cardId, 'Moved: ' + state.columns[from].title + ' → ' + state.columns[to].title);
+    addLog(cards, cardId, 'Moved: ' + state.columns[from].title + ' → ' + targetCol.title);
+    if (targetCol.id === 'todo' && cards[cardId].due) {
+      addLog(cards, cardId, 'Due date: ' + cards[cardId].due + ' → —');
+      cards[cardId] = { ...cards[cardId], due: '' };
+    } else if (targetCol.id === 'doing' && !cards[cardId].due) {
+      const today = isoDate(new Date());
+      addLog(cards, cardId, 'Due date: — → ' + today);
+      cards[cardId] = { ...cards[cardId], due: today };
+    }
     return {
       ...state,
       cards,
@@ -81,10 +97,17 @@
   // Move a card to column `toColId` at position `index` (index counts the target column's cards
   // with the moved card already removed). Handles both cross-column moves and in-column reordering.
   // Cross-column moves are logged; same-column reorders are not (too noisy for a change log).
-  function moveCard(state, cardId, toColId, index) {
+  // Date rules on cross-column moves:
+  //   - Moving TO "todo": due date is cleared.
+  //   - Moving TO "waiting" (On Hold): requires a due date; move is rejected otherwise.
+  //   - Moving TO "doing" (Planning) without a due date: due date is set to `dueDate`
+  //     (the drop group's date or today's date, as determined by the caller).
+  function moveCard(state, cardId, toColId, index, dueDate) {
     const from = findColumnIndex(state, cardId);
     const toIdx = state.columns.findIndex(c => c.id === toColId);
     if (from < 0 || toIdx < 0) return state;
+    // On Hold requires a due date.
+    if (toColId === 'waiting' && !state.cards[cardId].due) return state;
     const columns = state.columns.map(c => ({ ...c, cardIds: c.cardIds.filter(x => x !== cardId) }));
     const target = columns[toIdx].cardIds;
     const at = Math.max(0, Math.min(Number.isInteger(index) ? index : target.length, target.length));
@@ -93,7 +116,25 @@
       c.cardIds.every((x, j) => x === state.columns[i].cardIds[j]));
     if (same) return state;
     const cards = { ...state.cards };
-    if (from !== toIdx) addLog(cards, cardId, 'Moved: ' + state.columns[from].title + ' → ' + columns[toIdx].title);
+    if (from !== toIdx) {
+      addLog(cards, cardId, 'Moved: ' + state.columns[from].title + ' → ' + columns[toIdx].title);
+      const toColIdActual = columns[toIdx].id;
+      if (toColIdActual === 'todo' && cards[cardId].due) {
+        addLog(cards, cardId, 'Due date: ' + cards[cardId].due + ' → —');
+        cards[cardId] = { ...cards[cardId], due: '' };
+      } else if (toColIdActual === 'doing' && !cards[cardId].due && dueDate !== undefined) {
+        addLog(cards, cardId, 'Due date: — → ' + dueDate);
+        cards[cardId] = { ...cards[cardId], due: dueDate };
+      }
+    } else {
+      // Same-column move within a date-grouped column ("doing"/"waiting"):
+      // update the due date to match the new drop group if it changed.
+      const colId = columns[toIdx].id;
+      if ((colId === 'doing' || colId === 'waiting') && dueDate !== undefined && cards[cardId].due !== dueDate) {
+        addLog(cards, cardId, 'Due date: ' + (cards[cardId].due || '—') + ' → ' + dueDate);
+        cards[cardId] = { ...cards[cardId], due: dueDate };
+      }
+    }
     return { ...state, cards, columns };
   }
 
@@ -157,6 +198,22 @@
       addLog(cards, id, 'Unlinked from ' + cardId);
     });
     return { ...state, cards };
+  }
+
+  // Migrate column titles to match the current COLUMNS definitions.
+  // Column IDs are stable; titles may change between versions (e.g. "Doing" → "Planning").
+  // Used on board load. Returns `state` if unchanged.
+  function migrateColumnTitles(state) {
+    let changed = false;
+    const columns = state.columns.map(c => {
+      const def = COLUMNS.find(d => d.id === c.id);
+      if (def && def.title !== c.title) {
+        changed = true;
+        return { ...c, title: def.title };
+      }
+      return c;
+    });
+    return changed ? { ...state, columns } : state;
   }
 
   // Idempotent normalization: prunes dangling/duplicate/self links and adds
@@ -230,6 +287,27 @@
     redateIds.forEach(id => {
       addLog(cards, id, 'Due date: ' + cards[id].due + ' → ' + today);
       cards[id] = { ...cards[id], due: today };
+    });
+    return { ...state, cards, columns };
+  }
+
+  // Promote all "todo" cards that have a due date to "doing".
+  // Used on board load to enforce the invariant: todo cards are undated;
+  // a date means the card is planned (in "doing").
+  // Pure function; returns `state` untouched when no card qualifies.
+  function promoteDatedTodoCards(state) {
+    const todoIdx = state.columns.findIndex(c => c.id === 'todo');
+    const doingIdx = state.columns.findIndex(c => c.id === 'doing');
+    if (todoIdx < 0 || doingIdx < 0) return state;
+    const todoCol = state.columns[todoIdx];
+    const datedIds = todoCol.cardIds.filter(id => state.cards[id] && state.cards[id].due);
+    if (!datedIds.length) return state;
+    const cards = { ...state.cards };
+    const columns = state.columns.map(c => ({ ...c, cardIds: [...c.cardIds] }));
+    datedIds.forEach(id => {
+      addLog(cards, id, 'Auto-moved to Doing (has due date): To Do → Doing');
+      columns[todoIdx].cardIds = columns[todoIdx].cardIds.filter(x => x !== id);
+      columns[doingIdx].cardIds.push(id);
     });
     return { ...state, cards, columns };
   }
@@ -323,7 +401,9 @@
     const newIds = [];
     picked.forEach(id => {
       const nid = 'c' + nextId++;
-      cards[nid] = { ...source.cards[id], id: nid, links: [] };  // links are board-local: dropped on move
+      // Cards arrive in "todo" which must be undated — clear the due date.
+      // Links are board-local: dropped on move.
+      cards[nid] = { ...source.cards[id], id: nid, links: [], due: '' };
       newIds.push(nid);
     });
     const moved = {
@@ -449,6 +529,15 @@
     return { ...state, columns: state.columns.map(c => c.id === colId ? { ...c, wip } : c) };
   }
 
+  // Per-group WIP limit for the "doing" (Planned) column. Applies to every
+  // date group in that column. n <= 0 (or not a number) clears the limit.
+  function setPlannedWipLimit(state, n) {
+    n = Math.floor(Number(n));
+    const limit = n > 0 ? Math.min(n, 999) : 0;
+    if ((state.plannedWipLimit || 0) === limit) return state;
+    return { ...state, plannedWipLimit: limit };
+  }
+
   function boardStats(state, today = isoDate(new Date())) {
     const columns = state.columns.map(c => ({
       id: c.id, title: c.title, count: c.cardIds.length, wip: c.wip || 0,
@@ -513,6 +602,10 @@
     take({ cardIds: Object.keys(src.cards) }, state.columns[0]);
     // Non-"cN" ids (hand-written files) are kept as-is; nextId only has to avoid "cN" collisions.
     state.nextId = maxId + 1;
+    // Preserve the planned WIP limit from the imported board.
+    if (typeof src.plannedWipLimit === 'number' && src.plannedWipLimit > 0) {
+      state.plannedWipLimit = Math.min(Math.floor(src.plannedWipLimit), 999);
+    }
     // Now that every card exists, links can be validated and made symmetric.
     state = symmetrizeLinks(state);
     const name = cleanName(data.name, 'Imported board');
@@ -521,13 +614,14 @@
 
   const api = {
     exportBoard, importBoard, fuzzyMatch, matchCard, allTags, allAffects,
-    setWipLimit, boardStats, moveCards,
+    setWipLimit, setPlannedWipLimit, boardStats, moveCards,
     createMeta, addBoard, renameBoard, removeBoard, isValidMeta,
-    setLinks, symmetrizeLinks,
+    setLinks, symmetrizeLinks, migrateColumnTitles,
     COLUMNS, PRIORITIES, LOG_LIMIT,
     createBoard, addCard, shiftCard, moveCard, updateCard, parseTags,
     isoDate, isOverdue, deleteCard, findColumnIndex, isValid,
     reviveDueCards,
+    promoteDatedTodoCards,
     normalizeColumnOrder,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

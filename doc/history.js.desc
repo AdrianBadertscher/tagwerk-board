@@ -1,0 +1,1 @@
+Undo/redo history system. Maintains immutable snapshots of board state using a stack-based approach. Supports push, undo, and redo operations with configurable limit.
